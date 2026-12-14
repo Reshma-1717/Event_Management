@@ -20,6 +20,30 @@ ADMIN_ROLES = {ROLE_SUPER_ADMIN, ROLE_COLLEGE_ADMIN}
 FACULTY_AND_ADMIN_ROLES = {ROLE_SUPER_ADMIN, ROLE_COLLEGE_ADMIN, ROLE_FACULTY_COORDINATOR, ROLE_DEPT_COORDINATOR}
 ORGANIZER_AND_UP_ROLES = FACULTY_AND_ADMIN_ROLES | {ROLE_STUDENT_ORGANIZER}
 
+EVENT_SCOPES = {
+    "college_wide",
+    "department_specific",
+    "branch_specific",
+    "multi_department",
+    "inter_college",
+}
+
+EVENT_PARTICIPATION_MODES = {"solo", "team", "both"}
+
+EVENT_STATUSES = {
+    "draft",
+    "pending_approval",
+    "changes_requested",
+    "approved",
+    "rejected",
+    "published",
+    "registration_open",
+    "completed",
+    "cancelled",
+}
+
+PUBLIC_EVENT_STATUSES = {"published", "registration_open", "completed"}
+
 _rate_buckets: dict[str, deque[float]] = defaultdict(deque)
 
 

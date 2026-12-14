@@ -5,8 +5,10 @@ from flask import Flask, jsonify, send_from_directory
 
 from .config import Config
 from .extensions import cors, db, jwt
+from .routes.approvals import approvals_bp
 from .routes.auth import auth_bp
 from .routes.departments import dept_bp
+from .routes.events import events_bp
 from .routes.public import public_bp
 from .seed import seed_basics
 
@@ -42,6 +44,8 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.register_blueprint(public_bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(dept_bp)
+    app.register_blueprint(events_bp)
+    app.register_blueprint(approvals_bp)
 
     dist_dir = Path(__file__).resolve().parents[2] / "frontend" / "dist"
     if dist_dir.exists():
