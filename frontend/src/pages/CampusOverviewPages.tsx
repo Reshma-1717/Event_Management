@@ -33,8 +33,14 @@ export function HomePage() {
           </p>
           <div className="flex flex-wrap gap-3 pt-2">
             <Link
-              to="/departments"
+              to="/events"
               className="px-5 py-2.5 rounded-lg bg-[#E87555] hover:bg-[#D35F3F] text-white text-sm font-semibold transition-colors"
+            >
+              Explore Events
+            </Link>
+            <Link
+              to="/departments"
+              className="px-5 py-2.5 rounded-lg bg-[#174A80] hover:bg-[#113761] text-white text-sm font-semibold transition-colors"
             >
               View Departments
             </Link>
@@ -74,9 +80,11 @@ export function HomePage() {
 
         <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-2">
           <GraduationCap className="w-6 h-6 text-[#E87555]" />
-          <div className="text-2xl font-extrabold text-[#172B45]">{overview?.stats.students ?? 0}</div>
-          <div className="text-sm font-semibold text-[#174A80]">Registered Students</div>
-          <p className="text-xs text-slate-600">Next milestone: Event discovery, 21 SAC councils, solo/team registrations, and alerts.</p>
+          <div className="text-2xl font-extrabold text-[#172B45]">{overview?.stats.events ?? 0}</div>
+          <div className="text-sm font-semibold text-[#174A80]">Live Campus Events</div>
+          <p className="text-xs text-slate-600">
+            {overview?.stats.categories ?? 12} categories, 5 participation scopes, and faculty approval workflows ({overview?.stats.students ?? 0} students onboarded).
+          </p>
         </div>
       </section>
     </div>

@@ -1,4 +1,4 @@
-import type { Department, User } from "../types";
+import type { CampusEvent, Department, EventCategory, User } from "../types";
 
 const TOKEN_KEY = "vvitu_eventhub_jwt";
 
@@ -50,7 +50,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 export const api = {
   publicOverview: () =>
     request<{
-      stats: { departments: number; students: number };
+      stats: { departments: number; students: number; events?: number; categories?: number };
       about: {
         university_name: string;
         short_name: string;
@@ -87,4 +87,47 @@ export const api = {
 
   listDepartments: (includeInactive = false) =>
     request<Department[]>(`/api/departments?include_inactive=${includeInactive}`),
+
+  listCategories: () => request<EventCategory[]>("/api/categories"),
+
+  listEvents: (params: Record<string, string | number | boolean | undefined> = {}) => {
+    const search = new URLSearchParams();
+    Object.entries(params).forEach(([key, val]) => {
+      if (val !== undefined && val !== "" && val !== false) {
+        search.set(key, String(val));
+      }
+    });
+    const qs = search.toString();
+    return request<CampusEvent[]>(`/api/events${qs ? `?${qs}` : ""}`);
+  },
+
+  getEvent: (eventId: number | string) => request<CampusEvent>(`/api/events/${eventId}`),
+
+  createEvent: (payload: Record<string, unknown>) =>
+    request<CampusEvent>("/api/events", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  updateEvent: (eventId: number | string, payload: Record<string, unknown>) =>
+    request<CampusEvent>(`/api/events/${eventId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  listApprovals: (status = "pending_approval") =>
+    request<CampusEvent[]>(`/api/approvals?status=${encodeURIComponent(status)}`),
+
+  reviewEvent: (
+    eventId: number | string,
+    payload: {
+      action: "approved" | "rejected" | "changes_requested";
+      remarks?: string;
+      publish_immediately?: boolean;
+    }
+  ) =>
+    request<CampusEvent>(`/api/approvals/${eventId}/review`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };

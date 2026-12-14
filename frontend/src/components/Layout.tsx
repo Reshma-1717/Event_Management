@@ -8,6 +8,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = React.useState(false);
 
+  const isFacultyOrAdmin = Boolean(
+    user && ["super_admin", "college_admin", "faculty_coordinator", "dept_coordinator"].includes(user.role)
+  );
+  const isOrganizerOrUp = Boolean(user && (isFacultyOrAdmin || user.role === "student_organizer"));
+
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     `px-3 py-2 rounded-lg text-sm font-semibold transition-colors ${
       isActive ? "bg-[#174A80] text-white" : "text-[#172B45] hover:bg-[#F3F6FA]"
@@ -36,7 +41,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
           <nav className="hidden md:flex items-center gap-1">
             <NavLink to="/" end className={linkClass}>Home</NavLink>
+            <NavLink to="/events" className={linkClass}>Events</NavLink>
             <NavLink to="/departments" className={linkClass}>Departments</NavLink>
+            {isOrganizerOrUp && <NavLink to="/events/new" className={linkClass}>Propose Event</NavLink>}
+            {isFacultyOrAdmin && <NavLink to="/approvals" className={linkClass}>Approvals</NavLink>}
             {user && <NavLink to="/profile" className={linkClass}>My Profile</NavLink>}
           </nav>
 
@@ -90,7 +98,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
         {mobileOpen && (
           <div className="md:hidden border-t border-slate-200 bg-white px-4 py-3 flex flex-col gap-1">
             <NavLink to="/" end className={linkClass} onClick={() => setMobileOpen(false)}>Home</NavLink>
+            <NavLink to="/events" className={linkClass} onClick={() => setMobileOpen(false)}>Events</NavLink>
             <NavLink to="/departments" className={linkClass} onClick={() => setMobileOpen(false)}>Departments</NavLink>
+            {isOrganizerOrUp && (
+              <NavLink to="/events/new" className={linkClass} onClick={() => setMobileOpen(false)}>Propose Event</NavLink>
+            )}
+            {isFacultyOrAdmin && (
+              <NavLink to="/approvals" className={linkClass} onClick={() => setMobileOpen(false)}>Approvals</NavLink>
+            )}
             {user && <NavLink to="/profile" className={linkClass} onClick={() => setMobileOpen(false)}>My Profile</NavLink>}
           </div>
         )}
@@ -109,6 +124,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </p>
           </div>
           <div className="flex items-center gap-4 text-xs text-slate-300">
+            <Link to="/events" className="hover:text-[#E87555]">Events</Link>
             <Link to="/departments" className="hover:text-[#E87555]">Departments</Link>
             <Link to="/login" className="hover:text-[#E87555]">Sign In</Link>
             <Link to="/register" className="hover:text-[#E87555]">Register</Link>

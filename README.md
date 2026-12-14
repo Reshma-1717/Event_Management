@@ -68,15 +68,15 @@ University-wide initiatives & governance: **21 Student Activity Council (SAC) Co
 ## 6. Planned Modules & Development Roadmap
 
 ### Phase 1 – Foundation, Auth & Departments
-- [ ] Flask app factory, configuration, and SQLAlchemy database schema
-- [ ] Role-based authentication (`/register`, `/login`, `/forgot-password`, `/reset-password`, `/me`)
-- [ ] Department & branch structure with VVITU HOD records
-- [ ] React + Vite + Tailwind setup, VVITU logo/campus imagery, Navbar, Footer, and Auth screens
+- [x] Flask app factory, configuration, and SQLAlchemy database schema
+- [x] Role-based authentication (`/register`, `/login`, `/forgot-password`, `/reset-password`, `/me`)
+- [x] Department & branch structure with VVITU HOD records
+- [x] React + Vite + Tailwind setup, VVITU logo/campus imagery, Navbar, Footer, and Auth screens
 
 ### Phase 2 – Events & Approval Workflow
-- [ ] 12 event categories and 5 participation scopes (`college_wide`, `department_specific`, `branch_specific`, `multi_department`, `inter_college`)
-- [ ] Multi-stage event lifecycle (`draft` -> `pending_approval` -> `approved` -> `published` / `registration_open` -> `completed` / `cancelled`)
-- [ ] Faculty Coordinator & Admin review workflow with approval remarks
+- [x] 12 event categories and 5 participation scopes (`college_wide`, `department_specific`, `branch_specific`, `multi_department`, `inter_college`)
+- [x] Multi-stage event lifecycle (`draft` -> `pending_approval` -> `approved` -> `published` / `registration_open` -> `completed` / `cancelled`)
+- [x] Faculty Coordinator & Admin review workflow with approval remarks
 
 ### Phase 3 – Student Discovery, Teams & Notifications
 - [ ] Filterable event discovery (search, department/branch, category, scope, solo/team, upcoming)
