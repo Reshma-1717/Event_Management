@@ -150,3 +150,11 @@ cd frontend
 npm install
 npm run dev
 ```
+
+### Seeded Demo Accounts
+| Role | Email | Password |
+| :--- | :--- | :--- |
+| College Admin | `admin@vvitu.ac.in` | `Admin@123` |
+| Faculty Coordinator | `faculty@vvitu.ac.in` | `Faculty@123` |
+| Student Organizer | `organizer@vvitu.ac.in` | `Organizer@123` |
+| Student / Participant | `student@vvitu.ac.in` | `Student@123` |
