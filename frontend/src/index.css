@@ -1,0 +1,15 @@
+@import "tailwindcss";
+
+@theme {
+  --color-vvit-coral: #E87555;
+  --color-vvit-coral-dark: #D35F3F;
+  --color-vvit-blue: #174A80;
+  --color-vvit-navy: #172B45;
+  --color-vvit-bg: #F3F6FA;
+}
+
+body {
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  background-color: #F3F6FA;
+  color: #172B45;
+}
