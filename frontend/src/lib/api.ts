@@ -1,4 +1,13 @@
-import type { CampusEvent, Department, EventCategory, User } from "../types";
+import type {
+  Department,
+  EventCategory,
+  EventItem,
+  GalleryItem,
+  NotificationItem,
+  Registration,
+  Team,
+  User,
+} from "../types";
 
 const TOKEN_KEY = "vvitu_eventhub_jwt";
 
@@ -20,7 +29,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
-  if (options.body && !headers.has("Content-Type")) {
+  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -29,6 +38,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     res = await fetch(path, { ...options, headers });
   } catch {
     throw new Error("Unable to reach server. Make sure the Flask backend is running on port 5000.");
+  }
+
+  if (res.status === 204) {
+    return undefined as T;
   }
 
   const text = await res.text();
@@ -50,15 +63,22 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 export const api = {
   publicOverview: () =>
     request<{
-      stats: { departments: number; students: number; events?: number; categories?: number };
-      about: {
-        university_name: string;
-        short_name: string;
-        founded_year: number;
-        location: string;
-        milestone: string;
-      };
+      stats: Record<string, number>;
+      clubs: { name: string; departments: string; flagship: string; focus: string; image_url?: string }[];
+      sac_councils: { number: number; name: string; events: string[]; focus: string; image_url: string }[];
+      achievements: {
+        title: string;
+        metric: string;
+        category: string;
+        summary: string;
+        evidence_label: string;
+        evidence_url: string;
+      }[];
+      about: Record<string, string | number>;
+      settings: Record<string, string>;
     }>("/api/public/overview"),
+  submitContact: (payload: { name: string; email: string; message: string }) =>
+    request<{ message: string }>("/api/contact", { method: "POST", body: JSON.stringify(payload) }),
 
   login: (payload: { email: string; password: string }) =>
     request<{ access_token: string; user: User }>("/api/auth/login", {
@@ -87,47 +107,118 @@ export const api = {
 
   listDepartments: (includeInactive = false) =>
     request<Department[]>(`/api/departments?include_inactive=${includeInactive}`),
-
+  createDepartment: (payload: Record<string, unknown>) =>
+    request<Department>("/api/departments", { method: "POST", body: JSON.stringify(payload) }),
+  updateDepartment: (id: number, payload: Record<string, unknown>) =>
+    request<Department>(`/api/departments/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  addBranch: (deptId: number, payload: { code: string; name: string }) =>
+    request(`/api/departments/${deptId}/branches`, { method: "POST", body: JSON.stringify(payload) }),
   listCategories: () => request<EventCategory[]>("/api/categories"),
 
   listEvents: (params: Record<string, string | number | boolean | undefined> = {}) => {
-    const search = new URLSearchParams();
-    Object.entries(params).forEach(([key, val]) => {
-      if (val !== undefined && val !== "" && val !== false) {
-        search.set(key, String(val));
-      }
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== "" && v !== false) qs.set(k, String(v));
     });
-    const qs = search.toString();
-    return request<CampusEvent[]>(`/api/events${qs ? `?${qs}` : ""}`);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<{ items: EventItem[]; total: number; page: number; pages: number }>(`/api/events${suffix}`);
   },
-
-  getEvent: (eventId: number | string) => request<CampusEvent>(`/api/events/${eventId}`),
-
+  getEvent: (id: number | string) => request<EventItem>(`/api/events/${id}`),
   createEvent: (payload: Record<string, unknown>) =>
-    request<CampusEvent>("/api/events", {
+    request<EventItem>("/api/events", { method: "POST", body: JSON.stringify(payload) }),
+  updateEvent: (id: number, payload: Record<string, unknown>) =>
+    request<EventItem>(`/api/events/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  submitApproval: (id: number) =>
+    request<EventItem>(`/api/events/${id}/submit-approval`, { method: "POST" }),
+  changeEventStatus: (id: number, status: string) =>
+    request<EventItem>(`/api/events/${id}/status`, { method: "POST", body: JSON.stringify({ status }) }),
+
+  registerForEvent: (payload: Record<string, unknown>) =>
+    request<Registration>("/api/registrations", { method: "POST", body: JSON.stringify(payload) }),
+  myRegistrations: () => request<Registration[]>("/api/registrations/my"),
+  cancelRegistration: (id: number) =>
+    request<Registration>(`/api/registrations/${id}/cancel`, { method: "POST" }),
+  myTeams: () => request<Team[]>("/api/teams/my"),
+  addTeamMember: (teamId: number, payload: { member_name: string; member_email: string; student_id?: string }) =>
+    request<Team>(`/api/teams/${teamId}/members`, { method: "POST", body: JSON.stringify(payload) }),
+
+  organizerEvents: () => request<EventItem[]>("/api/organizer/events"),
+  eventParticipants: (eventId: number) =>
+    request<{ event: EventItem; participants: Registration[]; teams: Team[] }>(
+      `/api/organizer/events/${eventId}/participants`
+    ),
+  exportParticipantsCsv: async (eventId: number) => {
+    const res = await fetch(`/api/organizer/events/${eventId}/participants/export`, {
+      headers: { Authorization: `Bearer ${getToken()}` },
+    });
+    if (!res.ok) throw new Error("Failed to export participants CSV.");
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `vvitu_event_${eventId}_participants.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+  scanAttendance: (payload: { qr_payload: string; event_id?: number }) =>
+    request<{ message: string; registration: Registration }>("/api/attendance/scan", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  eventAttendance: (eventId: number) =>
+    request<{ id: number; registration_code: string; user_name: string; student_id: string; marked_at: string }[]>(
+      `/api/attendance/event/${eventId}`
+    ),
+  organizerReports: () =>
+    request<
+      {
+        event_id: number;
+        title: string;
+        date: string;
+        status: string;
+        department_code: string;
+        capacity: number;
+        confirmed_registrations: number;
+        attendance_count: number;
+        attendance_rate: number;
+      }[]
+    >("/api/organizer/reports"),
 
-  updateEvent: (eventId: number | string, payload: Record<string, unknown>) =>
-    request<CampusEvent>(`/api/events/${eventId}`, {
-      method: "PATCH",
-      body: JSON.stringify(payload),
-    }),
+  listApprovals: () =>
+    request<{
+      pending_events: EventItem[];
+      history: { id: number; event_id: number; event_title: string; reviewer_name: string; decision: string; remarks: string; decided_at: string }[];
+    }>("/api/approvals"),
+  decideApproval: (eventId: number, payload: { decision: "approved" | "rejected"; remarks: string; publish: boolean }) =>
+    request(`/api/approvals/${eventId}`, { method: "POST", body: JSON.stringify(payload) }),
+  assignOrganizer: (payload: { event_id: number; user_id: number; designation: string }) =>
+    request("/api/faculty/assign-organizer", { method: "POST", body: JSON.stringify(payload) }),
+  adminOverview: () =>
+    request<{
+      metrics: Record<string, number>;
+      department_analytics: { department_id: number | null; code: string; name: string; events: number; registrations: number }[];
+    }>("/api/admin/overview"),
+  listUsers: (role = "") =>
+    request<{ items: User[]; total: number }>(`/api/admin/users?per_page=100${role ? `&role=${role}` : ""}`),
+  updateUserRole: (userId: number, role: string) =>
+    request<User>(`/api/admin/users/${userId}/role`, { method: "PATCH", body: JSON.stringify({ role }) }),
+  toggleUserStatus: (userId: number, is_active: boolean) =>
+    request<User>(`/api/admin/users/${userId}/status`, { method: "PATCH", body: JSON.stringify({ is_active }) }),
+  auditLogs: () =>
+    request<{ items: { id: number; actor_name: string; actor_email: string; action: string; entity_type: string; entity_id: string; details: string; created_at: string }[] }>("/api/admin/audit-logs"),
+  getSettings: () => request<Record<string, string>>("/api/admin/settings"),
+  updateSettings: (payload: Record<string, string>) =>
+    request<Record<string, string>>("/api/admin/settings", { method: "PATCH", body: JSON.stringify(payload) }),
 
-  listApprovals: (status = "pending_approval") =>
-    request<CampusEvent[]>(`/api/approvals?status=${encodeURIComponent(status)}`),
+  notifications: () => request<{ items: NotificationItem[]; unread_count: number }>("/api/notifications"),
+  markNotificationRead: (id: number) =>
+    request<NotificationItem>(`/api/notifications/${id}/read`, { method: "PATCH" }),
+  markAllNotificationsRead: () =>
+    request<{ message: string }>("/api/notifications/read-all", { method: "POST" }),
 
-  reviewEvent: (
-    eventId: number | string,
-    payload: {
-      action: "approved" | "rejected" | "changes_requested";
-      remarks?: string;
-      publish_immediately?: boolean;
-    }
-  ) =>
-    request<CampusEvent>(`/api/approvals/${eventId}/review`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+  listGallery: (eventId?: number) =>
+    request<GalleryItem[]>(`/api/gallery${eventId ? `?event_id=${eventId}` : ""}`),
+  uploadGalleryImage: (eventId: number, formData: FormData) =>
+    request<GalleryItem>(`/api/events/${eventId}/gallery`, { method: "POST", body: formData }),
+  deleteGalleryItem: (id: number) => request<void>(`/api/gallery/${id}`, { method: "DELETE" }),
 };

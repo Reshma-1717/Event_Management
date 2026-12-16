@@ -44,77 +44,113 @@ export interface Department {
   branches: Branch[];
 }
 
-export type EventScope =
-  | "college_wide"
-  | "department_specific"
-  | "branch_specific"
-  | "multi_department"
-  | "inter_college";
-
-export type ParticipationMode = "solo" | "team" | "both";
-
-export type EventStatus =
-  | "draft"
-  | "pending_approval"
-  | "changes_requested"
-  | "approved"
-  | "rejected"
-  | "published"
-  | "registration_open"
-  | "completed"
-  | "cancelled";
-
 export interface EventCategory {
   id: number;
-  slug: string;
   name: string;
-  description: string;
-  is_active: boolean;
+  slug: string;
 }
 
-export interface ApprovalRecord {
+export interface GalleryItem {
   id: number;
   event_id: number;
-  reviewer_id: number;
-  reviewer_name: string | null;
-  reviewer_role: string | null;
-  action: string;
-  remarks: string;
+  event_title: string;
+  department_code: string;
+  title: string;
+  image_url: string;
+  caption: string;
   created_at: string | null;
 }
 
-export interface CampusEvent {
+export interface EventItem {
   id: number;
   title: string;
   slug: string;
-  summary: string;
   description: string;
+  banner_url: string;
   category_id: number;
-  category_name: string | null;
-  category_slug: string | null;
-  department_id: number | null;
-  department_code: string | null;
-  department_name: string | null;
-  branch_id: number | null;
-  branch_name: string | null;
-  scope: EventScope;
-  allowed_department_codes: string[];
-  sac_council: string;
-  participation_mode: ParticipationMode;
-  min_team_size: number;
-  max_team_size: number;
-  max_participants: number;
+  category_name: string;
+  organizing_department_id: number | null;
+  department_code: string;
+  department_name: string;
+  participating_branches: string;
+  scope: string;
+  organizing_club: string;
+  event_date: string;
+  start_time: string;
+  end_time: string;
   venue: string;
-  start_at: string;
-  end_at: string;
-  registration_deadline: string;
-  status: EventStatus;
+  reg_start_date: string;
+  reg_end_date: string;
+  capacity: number;
+  seats_booked: number;
+  seats_remaining: number;
+  participation_type: "individual" | "team";
+  team_min_size: number;
+  team_max_size: number;
+  fee: number;
+  contact_info: string;
+  rules: string;
+  eligibility: string;
+  status: string;
+  is_featured: boolean;
+  highlights: string;
+  winners_summary: string;
   created_by_id: number;
-  created_by_name: string | null;
-  approved_by_id: number | null;
-  approved_by_name: string | null;
-  approval_remarks: string;
-  created_at: string | null;
-  updated_at: string | null;
-  approvals?: ApprovalRecord[];
+  organizers: { id: number; user_id: number; full_name: string; email: string; designation: string }[];
+  faculty_coordinators: { id: number; user_id: number; full_name: string; email: string }[];
+  gallery?: GalleryItem[];
+  approvals?: { id: number; reviewer_name: string; decision: string; remarks: string; decided_at: string }[];
+}
+
+export interface Registration {
+  id: number;
+  registration_code: string;
+  event_id: number;
+  event_title: string;
+  event_date: string;
+  event_venue: string;
+  event_status: string;
+  department_code: string;
+  user_id: number;
+  user_name: string;
+  user_email: string;
+  student_id: string;
+  user_department: string;
+  team_id: number | null;
+  team_name: string | null;
+  qr_payload: string;
+  qr_image_base64: string;
+  participant_count: number;
+  status: "confirmed" | "cancelled";
+  notes: string;
+  attended: boolean;
+  attended_at: string | null;
+  registered_at: string;
+}
+
+export interface Team {
+  id: number;
+  event_id: number;
+  event_title: string;
+  name: string;
+  leader_id: number;
+  leader_name: string;
+  team_code: string;
+  members: {
+    id: number;
+    member_name: string;
+    member_email: string;
+    student_id: string;
+    role_in_team: string;
+  }[];
+}
+
+export interface NotificationItem {
+  id: number;
+  title: string;
+  message: string;
+  category: string;
+  link: string;
+  is_read: boolean;
+  created_at: string;
 }
