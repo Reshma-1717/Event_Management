@@ -13,6 +13,8 @@ from ..utils import (
     ROLE_STUDENT_ORGANIZER,
     check_rate_limit,
     current_db_user,
+    notify_user,
+    record_audit,
 )
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/api/auth")
@@ -68,6 +70,15 @@ def register():
         is_active=True,
     )
     db.session.add(user)
+    db.session.flush()
+    notify_user(
+        user.id,
+        "Welcome to VVITU EventHub",
+        "Your campus account is ready. Explore university-wide and branch-wise events now.",
+        category="system",
+        link="/events",
+    )
+    record_audit(user.id, "USER_REGISTER", "user", user.id, f"Registered as {requested_role}")
     db.session.commit()
 
     token = create_access_token(identity=str(user.id), additional_claims={"role": role_obj.name})
@@ -88,10 +99,12 @@ def login():
     if not user or not check_password_hash(user.password_hash, password):
         return jsonify({"error": "Invalid email or password."}), 401
     if not user.is_active:
-        return jsonify({"error": "This account has been deactivated."}), 403
+        return jsonify({"error": "This account has been deactivated by an administrator."}), 403
 
     role_name = user.role.name if user.role else ROLE_STUDENT
     token = create_access_token(identity=str(user.id), additional_claims={"role": role_name})
+    record_audit(user.id, "USER_LOGIN", "user", user.id, f"Logged in ({role_name})")
+    db.session.commit()
     return jsonify({"access_token": token, "user": user.to_dict()})
 
 
@@ -112,6 +125,14 @@ def forgot_password():
         raw_token = secrets.token_urlsafe(24)
         user.reset_token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
         user.reset_token_expires = datetime.now(timezone.utc) + timedelta(minutes=30)
+        notify_user(
+            user.id,
+            "Password Reset Requested",
+            "Use your reset token within 30 minutes to set a new password.",
+            category="security",
+            link="/forgot-password",
+        )
+        record_audit(user.id, "PASSWORD_RESET_REQUEST", "user", user.id, "Generated password reset token")
         db.session.commit()
         response["dev_reset_token"] = raw_token
 
@@ -141,6 +162,7 @@ def reset_password():
     user.password_hash = generate_password_hash(new_password)
     user.reset_token_hash = None
     user.reset_token_expires = None
+    record_audit(user.id, "PASSWORD_RESET_COMPLETE", "user", user.id, "Password updated via reset token")
     db.session.commit()
     return jsonify({"message": "Password reset successful. You can now sign in."})
 
@@ -186,6 +208,7 @@ def update_me():
             return jsonify({"error": "Invalid branch."}), 400
         user.branch_id = int(b_id) if b_id else None
 
+    record_audit(user.id, "PROFILE_UPDATE", "user", user.id, "Updated profile details")
     db.session.commit()
     return jsonify(user.to_dict())
 
@@ -193,4 +216,8 @@ def update_me():
 @auth_bp.post("/logout")
 @jwt_required()
 def logout():
+    user = current_db_user()
+    if user:
+        record_audit(user.id, "USER_LOGOUT", "user", user.id, "User logged out")
+        db.session.commit()
     return jsonify({"message": "Logged out successfully."})
