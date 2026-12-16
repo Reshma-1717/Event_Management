@@ -1,8 +1,8 @@
 from flask import Blueprint, jsonify, request
 
 from ..extensions import db
-from ..models import Branch, Department
-from ..utils import ADMIN_ROLES, roles_required
+from ..models import Branch, Department, EventCategory, Role
+from ..utils import ADMIN_ROLES, current_db_user, record_audit, roles_required
 
 dept_bp = Blueprint("departments", __name__, url_prefix="/api")
 
@@ -43,6 +43,8 @@ def create_department():
     if branch_name:
         db.session.add(Branch(department_id=dept.id, code=f"{code}-CORE", name=branch_name, is_active=True))
 
+    actor = current_db_user()
+    record_audit(actor.id if actor else None, "DEPARTMENT_CREATE", "department", dept.id, f"Created {code}")
     db.session.commit()
     return jsonify(dept.to_dict()), 201
 
@@ -63,6 +65,8 @@ def update_department(dept_id: int):
     if "is_active" in data:
         dept.is_active = bool(data["is_active"])
 
+    actor = current_db_user()
+    record_audit(actor.id if actor else None, "DEPARTMENT_UPDATE", "department", dept.id, f"Updated {dept.code}")
     db.session.commit()
     return jsonify(dept.to_dict())
 
@@ -83,5 +87,19 @@ def add_branch(dept_id: int):
 
     branch = Branch(department_id=dept.id, code=code, name=name, is_active=True)
     db.session.add(branch)
+    actor = current_db_user()
+    record_audit(actor.id if actor else None, "BRANCH_CREATE", "branch", code, f"Added branch to {dept.code}")
     db.session.commit()
     return jsonify(branch.to_dict()), 201
+
+
+@dept_bp.get("/categories")
+def list_categories():
+    cats = EventCategory.query.order_by(EventCategory.id.asc()).all()
+    return jsonify([c.to_dict() for c in cats])
+
+
+@dept_bp.get("/roles")
+def list_roles():
+    roles = Role.query.order_by(Role.id.asc()).all()
+    return jsonify([r.to_dict() for r in roles])
