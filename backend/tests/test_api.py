@@ -1,0 +1,257 @@
+import io
+import pytest
+from PIL import Image
+from sqlalchemy.pool import StaticPool
+
+from backend.app import create_app
+from backend.app.extensions import db
+from backend.app.models import Department, User
+from backend.app.seed import seed_all
+
+
+@pytest.fixture()
+def app_ctx(tmp_path):
+    upload_dir = tmp_path / "uploads"
+    app = create_app(
+        {
+            "TESTING": True,
+            "SQLALCHEMY_DATABASE_URI": "sqlite://",
+            "SQLALCHEMY_ENGINE_OPTIONS": {
+                "connect_args": {"check_same_thread": False},
+                "poolclass": StaticPool,
+            },
+            "UPLOAD_FOLDER": str(upload_dir),
+            "JWT_SECRET_KEY": "test-vvitu-jwt-secret-key-at-least-32-bytes",
+        }
+    )
+    with app.app_context():
+        db.create_all()
+        seed_all()
+        yield app
+        db.session.remove()
+
+
+@pytest.fixture()
+def client(app_ctx):
+    return app_ctx.test_client()
+
+
+def _login(client, email: str, password: str) -> str:
+    res = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert res.status_code == 200, res.get_json()
+    return res.get_json()["access_token"]
+
+
+def _headers(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_registration_login_forgot_reset_and_role_protection(client):
+    forbidden_reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Evil User",
+            "email": "evil@vvitu.ac.in",
+            "password": "Password123",
+            "role": "super_admin",
+        },
+    )
+    assert forbidden_reg.status_code == 403
+
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Kiranmai",
+            "email": "kiranmai@vvitu.ac.in",
+            "password": "Password123",
+            "department_id": 1,
+            "branch_id": 1,
+            "academic_year": "3rd Year",
+            "section": "A",
+            "student_id": "24BQ1A0599",
+            "role": "student",
+        },
+    )
+    assert reg.status_code == 201
+    token = reg.get_json()["access_token"]
+    assert reg.get_json()["user"]["role"] == "student"
+
+    me_patch = client.patch(
+        "/api/auth/me",
+        headers=_headers(token),
+        json={"section": "C", "phone": "+91-9000012345"},
+    )
+    assert me_patch.status_code == 200
+    assert me_patch.get_json()["section"] == "C"
+
+    forgot = client.post("/api/auth/forgot-password", json={"email": "kiranmai@vvitu.ac.in"})
+    assert forgot.status_code == 200
+    reset_token = forgot.get_json()["dev_reset_token"]
+
+    reset = client.post(
+        "/api/auth/reset-password",
+        json={"token": reset_token, "new_password": "NewPassword123"},
+    )
+    assert reset.status_code == 200
+    assert _login(client, "kiranmai@vvitu.ac.in", "NewPassword123")
+
+
+def test_filters_zero_fees_and_department_hods(client):
+    depts = client.get("/api/departments").get_json()
+    assert len(depts) == 10
+    aids = next(d for d in depts if d["code"] == "CSE-AIDS")
+    assert aids["hod_name"] == "Dr. T. Sudhir"
+
+    res = client.get(f"/api/events?department_id={aids['id']}&scope=department&participation_type=team&sort=date_asc")
+    assert res.status_code == 200
+    items = res.get_json()["items"]
+    assert len(items) >= 1
+    assert all(ev["fee"] == 0.0 for ev in items)
+
+    all_events = client.get("/api/events?per_page=50").get_json()["items"]
+    assert all(ev["fee"] == 0.0 for ev in all_events)
+    assert all("2025" not in ev["title"] for ev in all_events)
+
+
+def test_event_creation_approval_and_publication_workflow(client):
+    org_token = _login(client, "organizer@vvitu.ac.in", "Organizer@123")
+    faculty_token = _login(client, "faculty@vvitu.ac.in", "Faculty@123")
+
+    create_res = client.post(
+        "/api/events",
+        headers=_headers(org_token),
+        json={
+            "title": "Prompt Realm AI Challenge",
+            "description": "Structured prompt engineering and LLM evaluation contest for VVITU students.",
+            "category_id": 2,
+            "organizing_department_id": 2,
+            "participating_branches": "CSE, CSE-AIML, CSE-AIDS",
+            "scope": "multi_department",
+            "organizing_club": "ACM Student Chapter",
+            "event_date": "2026-07-10",
+            "start_time": "10:00",
+            "end_time": "16:00",
+            "venue": "Computing Block Lab 3",
+            "capacity": 60,
+            "participation_type": "individual",
+            "status": "published",
+        },
+    )
+    assert create_res.status_code == 201
+    event_data = create_res.get_json()
+    assert event_data["status"] == "pending_approval"
+    assert event_data["fee"] == 0.0
+    event_id = event_data["id"]
+
+    approve_res = client.post(
+        f"/api/approvals/{event_id}",
+        headers=_headers(faculty_token),
+        json={"decision": "approved", "remarks": "Approved for AIML & CSE.", "publish": True},
+    )
+    assert approve_res.status_code == 200
+    assert approve_res.get_json()["event"]["status"] == "registration_open"
+
+
+def test_registration_requires_participant_count_and_sends_confirmation(client):
+    student_token = _login(client, "student@vvitu.ac.in", "Student@123")
+    tejaswini_token = _login(client, "tejaswini@vvitu.ac.in", "Student@123")
+    admin_token = _login(client, "admin@vvitu.ac.in", "Admin@123")
+
+    missing_count = client.post(
+        "/api/registrations",
+        headers=_headers(tejaswini_token),
+        json={"event_id": 5},
+    )
+    assert missing_count.status_code == 400
+
+    reg_res = client.post(
+        "/api/registrations",
+        headers=_headers(tejaswini_token),
+        json={"event_id": 5, "participant_count": 2, "notes": "Circuit Spot Event"},
+    )
+    assert reg_res.status_code == 201
+    reg_body = reg_res.get_json()
+    assert reg_body["participant_count"] == 2
+    assert "Confirmation" in reg_body["confirmation_message"]
+
+    dup = client.post(
+        "/api/registrations",
+        headers=_headers(tejaswini_token),
+        json={"event_id": 5, "participant_count": 1},
+    )
+    assert dup.status_code == 409
+
+    cap_event = client.post(
+        "/api/events",
+        headers=_headers(admin_token),
+        json={
+            "title": "Single Seat Masterclass",
+            "description": "Limited single seat validation test event.",
+            "category_id": 4,
+            "event_date": "2026-08-01",
+            "start_time": "10:00",
+            "end_time": "12:00",
+            "venue": "Seminar Room 1",
+            "capacity": 1,
+            "status": "registration_open",
+        },
+    ).get_json()
+    assert client.post("/api/registrations", headers=_headers(student_token), json={"event_id": cap_event["id"], "participant_count": 1}).status_code == 201
+    assert client.post("/api/registrations", headers=_headers(tejaswini_token), json={"event_id": cap_event["id"], "participant_count": 1}).status_code == 400
+
+    ameya = next(e for e in client.get("/api/events?per_page=50").get_json()["items"] if "AMEYA" in e["title"])
+    good_team = client.post(
+        "/api/registrations",
+        headers=_headers(tejaswini_token),
+        json={
+            "event_id": ameya["id"],
+            "team_name": "VVITU Mecha Bots",
+            "members": [{"member_name": "Arjun", "member_email": "arjun@vvitu.ac.in", "student_id": "24BQ1A0310"}],
+        },
+    )
+    assert good_team.status_code == 201
+    assert good_team.get_json()["team_name"] == "VVITU Mecha Bots"
+
+    datathon = next(e for e in client.get("/api/events?per_page=50").get_json()["items"] if "Datathon" in e["title"])
+    team_by_count = client.post(
+        "/api/registrations",
+        headers=_headers(student_token),
+        json={
+            "event_id": datathon["id"],
+            "team_name": "Data Pioneers",
+            "participant_count": 3,
+        },
+    )
+    assert team_by_count.status_code == 201
+    assert team_by_count.get_json()["participant_count"] == 3
+    assert team_by_count.get_json()["team_name"] == "Data Pioneers"
+
+
+def test_attendance_notifications_and_achievements(client):
+    student_token = _login(client, "student@vvitu.ac.in", "Student@123")
+    org_token = _login(client, "organizer@vvitu.ac.in", "Organizer@123")
+
+    my_regs = client.get("/api/registrations/my", headers=_headers(student_token)).get_json()
+    spardha_reg = next(r for r in my_regs if r["event_id"] == 1)
+
+    scan_ok = client.post(
+        "/api/attendance/scan",
+        headers=_headers(org_token),
+        json={"registration_code": spardha_reg["registration_code"], "event_id": 1},
+    )
+    assert scan_ok.status_code == 201
+    assert client.post(
+        "/api/attendance/scan",
+        headers=_headers(org_token),
+        json={"registration_code": spardha_reg["registration_code"], "event_id": 1},
+    ).status_code == 409
+
+    csv_res = client.get("/api/organizer/events/1/participants/export", headers=_headers(org_token))
+    assert csv_res.status_code == 200
+    assert "VVITU-REG-1001" in csv_res.text
+
+    overview = client.get("/api/public/overview").get_json()
+    assert len(overview["achievements"]) >= 6
+    assert len(overview["sac_councils"]) == 21
+    assert overview["stats"]["sac_councils"] == 21
+    assert overview["about"]["founded_year"] == 2007
