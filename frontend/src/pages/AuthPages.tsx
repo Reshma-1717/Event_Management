@@ -6,8 +6,20 @@ import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
 import type { RoleName } from "../types";
 
-function roleHome(_role: RoleName): string {
-  return "/profile";
+const DEMO_ACCOUNTS: { label: string; email: string; password: string; role: RoleName }[] = [
+  { label: "Student", email: "student@vvitu.ac.in", password: "Student@123", role: "student" },
+  { label: "Organizer", email: "organizer@vvitu.ac.in", password: "Organizer@123", role: "student_organizer" },
+  { label: "Dept Coord", email: "deptcoord@vvitu.ac.in", password: "DeptCoord@123", role: "dept_coordinator" },
+  { label: "Faculty", email: "faculty@vvitu.ac.in", password: "Faculty@123", role: "faculty_coordinator" },
+  { label: "Admin", email: "admin@vvitu.ac.in", password: "Admin@123", role: "college_admin" },
+  { label: "Super Admin", email: "superadmin@vvitu.ac.in", password: "SuperAdmin@123", role: "super_admin" },
+];
+
+function roleHome(role: RoleName): string {
+  if (role === "super_admin" || role === "college_admin") return "/admin";
+  if (role === "faculty_coordinator" || role === "dept_coordinator") return "/faculty";
+  if (role === "student_organizer") return "/organizer";
+  return "/dashboard";
 }
 
 function AuthCampusShell({ children }: { children: React.ReactNode }) {
@@ -74,13 +86,28 @@ export function LoginPage() {
     }
   };
 
+  const quickLogin = async (acc: (typeof DEMO_ACCOUNTS)[number]) => {
+    setEmail(acc.email);
+    setPassword(acc.password);
+    setError("");
+    setBusy(true);
+    try {
+      const user = await login(acc.email, acc.password);
+      navigate(roleHome(user.role));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Sign in failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <AuthCampusShell>
       <div className="bg-white/95 backdrop-blur rounded-2xl p-6 sm:p-8 shadow-2xl border border-white/60">
         <div className="flex items-center justify-between mb-6 border-b border-slate-200 pb-4">
           <div>
             <h2 className="text-xl font-bold text-[#172B45]">Sign In to VVITU EventHub</h2>
-            <p className="text-xs text-slate-500">Access your campus profile and departments</p>
+            <p className="text-xs text-slate-500">Access your campus dashboard and passes</p>
           </div>
           <Link to="/register" className="text-xs font-semibold text-[#174A80] hover:underline">
             Create Account
@@ -138,6 +165,23 @@ export function LoginPage() {
             {busy ? "Signing in..." : "Sign In"}
           </button>
         </form>
+
+        <div className="mt-6 pt-5 border-t border-slate-200">
+          <div className="text-xs font-semibold text-slate-500 mb-2.5">One-Click Role Demo Sign In:</div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {DEMO_ACCOUNTS.map((acc) => (
+              <button
+                key={acc.email}
+                type="button"
+                disabled={busy}
+                onClick={() => quickLogin(acc)}
+                className="px-2.5 py-2 rounded-lg border border-slate-200 bg-[#F3F6FA] hover:border-[#E87555] hover:bg-[#fdece7] text-xs font-semibold text-[#172B45] transition-colors cursor-pointer"
+              >
+                {acc.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
     </AuthCampusShell>
   );
