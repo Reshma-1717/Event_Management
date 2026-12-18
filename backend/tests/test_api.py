@@ -294,3 +294,22 @@ def test_admin_analytics_audit_settings_and_gallery(client):
     gallery = client.get("/api/gallery")
     assert gallery.status_code == 200
     assert len(gallery.get_json()) >= 6
+
+
+def test_render_fallback_without_mongo_uri(monkeypatch, tmp_path):
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.delenv("MONGO_URI", raising=False)
+    app = create_app(
+        {
+            "MONGO_URI_EXPLICIT": False,
+            "MONGO_URI": "mongodb://localhost:27017/vvitu_eventhub",
+            "UPLOAD_FOLDER": str(tmp_path / "uploads"),
+            "JWT_SECRET_KEY": "test-vvitu-jwt-secret-key-at-least-32-bytes",
+        }
+    )
+    render_client = app.test_client()
+    health = render_client.get("/api/health").get_json()
+    assert health["status"] == "ok"
+    assert health["storage"] == "mongomock-memory"
+    events = render_client.get("/api/events?per_page=5").get_json()
+    assert events["total"] >= 20
