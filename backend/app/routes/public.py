@@ -1,4 +1,4 @@
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 
 from ..extensions import get_db
 from ..models import (
@@ -295,7 +295,14 @@ VVITU_ABOUT = {
 
 @public_bp.get("/health")
 def health():
-    return jsonify({"status": "ok", "service": "vvitu-eventhub", "database": "mongodb"})
+    return jsonify(
+        {
+            "status": "ok",
+            "service": "vvitu-eventhub",
+            "database": "mongodb",
+            "storage": current_app.extensions.get("mongo_mode", "mongodb"),
+        }
+    )
 
 
 @public_bp.get("/public/overview")

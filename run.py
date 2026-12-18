@@ -1,8 +1,9 @@
 import os
 
+from backend.app import app as existing_app
 from backend.app import create_app
 
-app = create_app()
+app = existing_app or create_app()
 
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "5000"))
