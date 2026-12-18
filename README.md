@@ -9,11 +9,11 @@ A full-stack campus event management platform built for **Vasireddy Venkatadri I
 ## Architecture & Tech Stack
 
 - **Frontend (`frontend/`):** React 19, Vite 6, TypeScript, Tailwind CSS v4, React Router v7, TanStack Query v5, Lucide Icons, Recharts.
-- **Backend (`backend/`):** Python Flask REST API, Flask-SQLAlchemy, Flask-JWT-Extended, Flask-Migrate (Alembic), Flask-CORS, QRCode + Pillow (validated image uploads).
-- **Database:** PostgreSQL (`DATABASE_URL` in `.env`) with automatic local SQLite fallback (`backend/data/vvitu_eventhub.db`) when `DATABASE_URL` is omitted.
+- **Backend (`backend/`):** Python Flask REST API, PyMongo, Flask-JWT-Extended, Flask-CORS, QRCode + Pillow (validated image uploads).
+- **Database:** MongoDB (`MONGO_URI` in `.env`, defaulting to `mongodb://localhost:27017/vvitu_eventhub`; supports MongoDB Atlas `mongodb+srv://...`).
 
-### Database Schema (17 Normalized Tables)
-`roles`, `departments`, `branches`, `users`, `event_categories`, `events`, `event_organizers`, `faculty_coordinators`, `teams`, `team_members`, `event_registrations`, `attendance`, `notifications`, `event_galleries`, `approvals`, `audit_logs`, `platform_settings`.
+### Database Schema (18 MongoDB Collections)
+`roles`, `departments`, `branches`, `users`, `event_categories`, `events`, `event_organizers`, `faculty_coordinators`, `teams`, `team_members`, `event_registrations`, `attendance`, `notifications`, `event_galleries`, `approvals`, `audit_logs`, `platform_settings`, `_counters`.
 
 ---
 
@@ -31,7 +31,7 @@ A full-stack campus event management platform built for **Vasireddy Venkatadri I
 ## Setup & Execution
 
 ### 1. Environment Variables
-Copy `.env.example` to `.env` and configure `SECRET_KEY`, `JWT_SECRET_KEY`, and optionally `DATABASE_URL` for PostgreSQL:
+Copy `.env.example` to `.env` and configure `SECRET_KEY`, `JWT_SECRET_KEY`, and `MONGO_URI` (local MongoDB or MongoDB Atlas):
 ```bash
 cp .env.example .env
 ```
@@ -41,7 +41,6 @@ cp .env.example .env
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-flask --app backend.app db upgrade
 flask --app backend.app seed
 ```
 

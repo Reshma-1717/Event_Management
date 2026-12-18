@@ -1,11 +1,13 @@
 import os
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
 from flask import Flask, jsonify, send_from_directory
 
 from .config import Config
-from .extensions import cors, db, jwt, migrate
+from .extensions import cors, init_mongo, jwt
+from .models import ensure_indexes
 from .routes.auth import auth_bp
 from .routes.departments import dept_bp
 from .routes.events import events_bp
@@ -28,9 +30,8 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
 
-    db.init_app(app)
+    mdb = init_mongo(app)
     jwt.init_app(app)
-    migrate.init_app(app, db, directory=str(Path(__file__).resolve().parents[2] / "migrations"))
     cors.init_app(
         app,
         resources={r"/api/*": {"origins": app.config["CORS_ORIGINS"]}, r"/uploads/*": {"origins": "*"}},
@@ -84,16 +85,16 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.cli.command("seed")
     def seed_command():
         """Seed VVITU roles, departments, categories, demo accounts, and campus events."""
-        db.create_all()
-        seed_all()
-        print("VVITU EventHub database seeded.")
+        ensure_indexes(mdb)
+        seed_all(mdb)
+        print("VVITU EventHub MongoDB database seeded.")
 
     with app.app_context():
-        db.create_all()
+        ensure_indexes(mdb)
         if not app.config.get("TESTING"):
-            ensure_schema_and_sync()
+            ensure_schema_and_sync(mdb)
 
     return app
 
 
-app = create_app()
+app = create_app() if ("pytest" not in sys.modules and os.getenv("VVITU_SKIP_GLOBAL_APP") != "1") else None

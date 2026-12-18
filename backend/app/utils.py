@@ -14,8 +14,8 @@ from flask import current_app, jsonify, request
 from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
 from PIL import Image
 
-from .extensions import db
-from .models import AuditLog, Notification, User
+from .extensions import get_db
+from .models import COL_AUDIT_LOGS, COL_NOTIFICATIONS, COL_ROLES, COL_USERS, next_seq, utcnow
 
 ROLE_SUPER_ADMIN = "super_admin"
 ROLE_COLLEGE_ADMIN = "college_admin"
@@ -38,22 +38,37 @@ def slugify(text: str) -> str:
     return cleaned or f"item-{secrets.token_hex(3)}"
 
 
-def current_db_user() -> Optional[User]:
+def user_role_name(user: Optional[dict]) -> str:
+    """Resolve the string role name for a user document."""
+    if not user:
+        return ""
+    if user.get("role_name"):
+        return user["role_name"]
+    role = get_db()[COL_ROLES].find_one({"id": user.get("role_id")})
+    return role["name"] if role else ""
+
+
+def current_db_user() -> Optional[dict]:
+    """Load the authenticated user document from MongoDB."""
     identity = get_jwt_identity()
     if identity is None:
         return None
-    return db.session.get(User, int(identity))
+    doc = get_db()[COL_USERS].find_one({"id": int(identity)})
+    if doc:
+        doc["role_name"] = user_role_name(doc)
+    return doc
 
 
 def roles_required(*allowed_roles: str) -> Callable:
+    """Decorator enforcing JWT authentication and MongoDB role membership."""
     def decorator(fn: Callable) -> Callable:
         @wraps(fn)
         def wrapper(*args: Any, **kwargs: Any):
             verify_jwt_in_request()
             user = current_db_user()
-            if not user or not user.is_active:
+            if not user or not user.get("is_active", True):
                 return jsonify({"error": "Account is inactive or unavailable."}), 401
-            role_name = user.role.name if user.role else ""
+            role_name = user.get("role_name", "")
             if allowed_roles and role_name not in allowed_roles:
                 return jsonify({"error": "You do not have permission for this action."}), 403
             return fn(*args, **kwargs)
@@ -83,20 +98,25 @@ def record_audit(
     entity_id: Any = "",
     details: str = "",
 ) -> None:
+    """Insert an audit log document into MongoDB."""
     ip = ""
     try:
         ip = request.remote_addr or ""
     except RuntimeError:
         pass
-    log = AuditLog(
-        actor_id=actor_id,
-        action=action,
-        entity_type=entity_type,
-        entity_id=str(entity_id),
-        details=details,
-        ip_address=ip,
+    db = get_db()
+    db[COL_AUDIT_LOGS].insert_one(
+        {
+            "id": next_seq(COL_AUDIT_LOGS, db),
+            "actor_id": actor_id,
+            "action": action,
+            "entity_type": entity_type,
+            "entity_id": str(entity_id),
+            "details": details,
+            "ip_address": ip,
+            "created_at": utcnow(),
+        }
     )
-    db.session.add(log)
 
 
 def notify_user(
@@ -106,14 +126,19 @@ def notify_user(
     category: str = "general",
     link: str = "",
 ) -> None:
-    db.session.add(
-        Notification(
-            user_id=user_id,
-            title=title,
-            message=message,
-            category=category,
-            link=link,
-        )
+    """Insert an in-app notification document into MongoDB."""
+    db = get_db()
+    db[COL_NOTIFICATIONS].insert_one(
+        {
+            "id": next_seq(COL_NOTIFICATIONS, db),
+            "user_id": user_id,
+            "title": title,
+            "message": message,
+            "category": category,
+            "link": link,
+            "is_read": False,
+            "created_at": utcnow(),
+        }
     )
 
 
