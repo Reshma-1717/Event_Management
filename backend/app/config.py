@@ -7,20 +7,19 @@ DATA_DIR = BASE_DIR / "backend" / "data"
 UPLOAD_DIR = BASE_DIR / "backend" / "uploads"
 
 
-def _default_db_uri() -> str:
-    env_url = os.getenv("DATABASE_URL", "").strip()
-    if env_url:
-        return env_url
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    return f"sqlite:///{(DATA_DIR / 'vvitu_eventhub.db').as_posix()}"
+def _default_mongo_uri() -> str:
+    env_uri = (os.getenv("MONGO_URI") or os.getenv("MONGODB_URI") or "").strip()
+    if env_uri:
+        return env_uri
+    return "mongodb://localhost:27017/vvitu_eventhub"
 
 
 class Config:
     SECRET_KEY = os.getenv("SECRET_KEY", "dev-vvitu-flask-secret-change-in-production")
     JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "dev-vvitu-jwt-secret-change-in-production")
     JWT_ACCESS_TOKEN_EXPIRES = timedelta(hours=24)
-    SQLALCHEMY_DATABASE_URI = _default_db_uri()
-    SQLALCHEMY_TRACK_MODIFICATIONS = False
+    MONGO_URI = _default_mongo_uri()
+    MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "vvitu_eventhub").strip() or "vvitu_eventhub"
     UPLOAD_FOLDER = str(UPLOAD_DIR)
     MAX_CONTENT_LENGTH = 5 * 1024 * 1024
     CORS_ORIGINS = [

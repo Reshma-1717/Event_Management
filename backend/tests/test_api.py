@@ -1,34 +1,43 @@
-import io
+import os
+import mongomock
 import pytest
-from PIL import Image
-from sqlalchemy.pool import StaticPool
+from pymongo import MongoClient
 
 from backend.app import create_app
-from backend.app.extensions import db
-from backend.app.models import Department, User
+from backend.app.models import COL_EVENTS
 from backend.app.seed import seed_all
 
 
 @pytest.fixture()
 def app_ctx(tmp_path):
     upload_dir = tmp_path / "uploads"
+    use_real_mongo = os.getenv("TEST_USE_REAL_MONGO") == "1"
+    if use_real_mongo:
+        uri = os.getenv("MONGO_URI", "mongodb://localhost:27017/vvitu_eventhub_test")
+        client = MongoClient(uri, serverSelectionTimeoutMS=5000, tz_aware=True)
+        db_name = "vvitu_eventhub_test"
+        client.drop_database(db_name)
+    else:
+        client = mongomock.MongoClient(tz_aware=True)
+        db_name = "vvitu_eventhub_test"
+
     app = create_app(
         {
             "TESTING": True,
-            "SQLALCHEMY_DATABASE_URI": "sqlite://",
-            "SQLALCHEMY_ENGINE_OPTIONS": {
-                "connect_args": {"check_same_thread": False},
-                "poolclass": StaticPool,
-            },
+            "MONGO_CLIENT": client,
+            "MONGO_URI": "",
+            "MONGO_DB_NAME": db_name,
+            "MONGO_DB_NAME_OVERRIDE": True,
             "UPLOAD_FOLDER": str(upload_dir),
             "JWT_SECRET_KEY": "test-vvitu-jwt-secret-key-at-least-32-bytes",
         }
     )
     with app.app_context():
-        db.create_all()
-        seed_all()
+        seed_all(app.extensions["mongo_db"])
         yield app
-        db.session.remove()
+        if use_real_mongo:
+            client.drop_database(db_name)
+        client.close()
 
 
 @pytest.fixture()
@@ -255,3 +264,33 @@ def test_attendance_notifications_and_achievements(client):
     assert len(overview["sac_councils"]) == 21
     assert overview["stats"]["sac_councils"] == 21
     assert overview["about"]["founded_year"] == 2007
+
+
+def test_admin_analytics_audit_settings_and_gallery(client):
+    super_token = _login(client, "superadmin@vvitu.ac.in", "SuperAdmin@123")
+
+    health = client.get("/api/health").get_json()
+    assert health["status"] == "ok"
+    assert health["database"] == "mongodb"
+
+    overview = client.get("/api/admin/overview", headers=_headers(super_token))
+    assert overview.status_code == 200
+    body = overview.get_json()
+    assert body["metrics"]["total_events"] >= 20
+    assert len(body["department_analytics"]) == 11
+
+    logs = client.get("/api/admin/audit-logs", headers=_headers(super_token))
+    assert logs.status_code == 200
+    assert logs.get_json()["total"] >= 1
+
+    settings = client.patch(
+        "/api/admin/settings",
+        headers=_headers(super_token),
+        json={"contact_email": "events@vvitu.ac.in"},
+    )
+    assert settings.status_code == 200
+    assert settings.get_json()["contact_email"] == "events@vvitu.ac.in"
+
+    gallery = client.get("/api/gallery")
+    assert gallery.status_code == 200
+    assert len(gallery.get_json()) >= 6

@@ -1,7 +1,14 @@
 from flask import Blueprint, jsonify, request
 
-from ..extensions import db
-from ..models import Department, Event, EventRegistration, PlatformSetting, Role, User
+from ..extensions import get_db
+from ..models import (
+    COL_DEPARTMENTS,
+    COL_EVENTS,
+    COL_REGISTRATIONS,
+    COL_ROLES,
+    COL_SETTINGS,
+    COL_USERS,
+)
 from ..utils import ROLE_STUDENT, record_audit
 
 public_bp = Blueprint("public", __name__, url_prefix="/api")
@@ -288,17 +295,19 @@ VVITU_ABOUT = {
 
 @public_bp.get("/health")
 def health():
-    return jsonify({"status": "ok", "service": "vvitu-eventhub"})
+    return jsonify({"status": "ok", "service": "vvitu-eventhub", "database": "mongodb"})
 
 
 @public_bp.get("/public/overview")
 def public_overview():
-    total_events = Event.query.filter(Event.status != "draft").count()
-    open_events = Event.query.filter(Event.status.in_(("published", "registration_open"))).count()
-    departments_count = Department.query.filter_by(is_active=True).count()
-    students_count = User.query.join(Role).filter(Role.name == ROLE_STUDENT).count()
-    registrations_count = EventRegistration.query.filter_by(status="confirmed").count()
-    settings = {r.key: r.value for r in PlatformSetting.query.all()}
+    db = get_db()
+    total_events = db[COL_EVENTS].count_documents({"status": {"$ne": "draft"}})
+    open_events = db[COL_EVENTS].count_documents({"status": {"$in": ["published", "registration_open"]}})
+    departments_count = db[COL_DEPARTMENTS].count_documents({"is_active": True})
+    student_role = db[COL_ROLES].find_one({"name": ROLE_STUDENT})
+    students_count = db[COL_USERS].count_documents({"role_id": student_role["id"]}) if student_role else 0
+    registrations_count = db[COL_REGISTRATIONS].count_documents({"status": "confirmed"})
+    settings = {r["key"]: r["value"] for r in db[COL_SETTINGS].find()}
 
     return jsonify(
         {
@@ -331,5 +340,4 @@ def submit_contact():
         return jsonify({"error": "Please provide your name, valid email, and message."}), 400
 
     record_audit(None, "CONTACT_MESSAGE", "contact", email, f"{name}: {message[:200]}")
-    db.session.commit()
     return jsonify({"message": "Thank you for contacting VVITU EventHub. Our campus team will respond shortly."}), 201

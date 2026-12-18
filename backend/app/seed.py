@@ -1,25 +1,27 @@
-from sqlalchemy import inspect, text
 from werkzeug.security import generate_password_hash
 
-from .extensions import db
+from .extensions import get_db
 from .models import (
-    Approval,
-    Attendance,
-    AuditLog,
-    Branch,
-    Department,
-    Event,
-    EventCategory,
-    EventGallery,
-    EventOrganizer,
-    EventRegistration,
-    FacultyCoordinator,
-    Notification,
-    PlatformSetting,
-    Role,
-    Team,
-    TeamMember,
-    User,
+    COL_APPROVALS,
+    COL_ATTENDANCE,
+    COL_AUDIT_LOGS,
+    COL_BRANCHES,
+    COL_CATEGORIES,
+    COL_DEPARTMENTS,
+    COL_EVENT_ORGANIZERS,
+    COL_EVENTS,
+    COL_FACULTY_COORDS,
+    COL_GALLERIES,
+    COL_NOTIFICATIONS,
+    COL_REGISTRATIONS,
+    COL_ROLES,
+    COL_SETTINGS,
+    COL_TEAM_MEMBERS,
+    COL_TEAMS,
+    COL_USERS,
+    ensure_indexes,
+    next_seq,
+    utcnow,
 )
 from .utils import (
     ROLE_COLLEGE_ADMIN,
@@ -33,8 +35,10 @@ from .utils import (
 )
 
 
-def seed_all() -> None:
-    if Role.query.first() is not None:
+def seed_all(mdb=None) -> None:
+    db = mdb if mdb is not None else get_db()
+    ensure_indexes(db)
+    if db[COL_ROLES].find_one() is not None:
         return
 
     roles_data = [
@@ -47,10 +51,9 @@ def seed_all() -> None:
     ]
     role_map = {}
     for name, label, desc in roles_data:
-        r = Role(name=name, label=label, description=desc)
-        db.session.add(r)
+        r = {"id": next_seq(COL_ROLES, db), "name": name, "label": label, "description": desc}
+        db[COL_ROLES].insert_one(r)
         role_map[name] = r
-    db.session.flush()
 
     departments_spec = [
         ("CSE", "Computer Science and Engineering", "Dr. V. Ram Chandran Bhatt", "ACM & ACM-W Student Chapter", "SPARDHA", [("CSE-CORE", "B.Tech Computer Science and Engineering")]),
@@ -67,21 +70,27 @@ def seed_all() -> None:
     dept_map = {}
     branch_map = {}
     for code, name, hod, chapter, fest, branches in departments_spec:
-        dept = Department(
-            code=code,
-            name=name,
-            hod_name=hod,
-            chapter_name=chapter,
-            flagship_fest=fest,
-            is_active=True,
-        )
-        db.session.add(dept)
-        db.session.flush()
+        dept = {
+            "id": next_seq(COL_DEPARTMENTS, db),
+            "code": code,
+            "name": name,
+            "hod_name": hod,
+            "chapter_name": chapter,
+            "flagship_fest": fest,
+            "is_active": True,
+            "created_at": utcnow(),
+        }
+        db[COL_DEPARTMENTS].insert_one(dept)
         dept_map[code] = dept
         for b_code, b_name in branches:
-            br = Branch(department_id=dept.id, code=b_code, name=b_name, is_active=True)
-            db.session.add(br)
-            db.session.flush()
+            br = {
+                "id": next_seq(COL_BRANCHES, db),
+                "department_id": dept["id"],
+                "code": b_code,
+                "name": b_name,
+                "is_active": True,
+            }
+            db[COL_BRANCHES].insert_one(br)
             branch_map[b_code] = br
 
     categories_list = [
@@ -100,9 +109,8 @@ def seed_all() -> None:
     ]
     cat_map = {}
     for cname in categories_list:
-        cat = EventCategory(name=cname, slug=slugify(cname))
-        db.session.add(cat)
-        db.session.flush()
+        cat = {"id": next_seq(COL_CATEGORIES, db), "name": cname, "slug": slugify(cname)}
+        db[COL_CATEGORIES].insert_one(cat)
         cat_map[cname] = cat
 
     users_spec = [
@@ -117,21 +125,24 @@ def seed_all() -> None:
     ]
     user_map = {}
     for full_name, email, pw, role_name, d_code, b_code, year, sec, sid, phone in users_spec:
-        u = User(
-            full_name=full_name,
-            email=email,
-            password_hash=generate_password_hash(pw),
-            role_id=role_map[role_name].id,
-            department_id=dept_map[d_code].id,
-            branch_id=branch_map[b_code].id,
-            academic_year=year,
-            section=sec,
-            student_id=sid,
-            phone=phone,
-            is_active=True,
-        )
-        db.session.add(u)
-        db.session.flush()
+        u = {
+            "id": next_seq(COL_USERS, db),
+            "full_name": full_name,
+            "email": email,
+            "password_hash": generate_password_hash(pw),
+            "role_id": role_map[role_name]["id"],
+            "department_id": dept_map[d_code]["id"],
+            "branch_id": branch_map[b_code]["id"],
+            "academic_year": year,
+            "section": sec,
+            "student_id": sid,
+            "phone": phone,
+            "is_active": True,
+            "reset_token_hash": None,
+            "reset_token_expires": None,
+            "created_at": utcnow(),
+        }
+        db[COL_USERS].insert_one(u)
         user_map[email] = u
 
     events_spec = [
@@ -715,65 +726,71 @@ def seed_all() -> None:
 
     event_objs = []
     for item in events_spec:
-        ev = Event(
-            title=item["title"],
-            slug=slugify(item["title"]),
-            description=item["description"],
-            banner_url=item["banner_url"],
-            category_id=cat_map[item["category"]].id,
-            organizing_department_id=dept_map[item["dept"]].id if item["dept"] else None,
-            participating_branches=item["branches"],
-            scope=item["scope"],
-            organizing_club=item["club"],
-            event_date=item["date"],
-            start_time=item["start"],
-            end_time=item["end"],
-            venue=item["venue"],
-            reg_start_date="",
-            reg_end_date="",
-            capacity=item["cap"],
-            participation_type=item["ptype"],
-            team_min_size=item["tmin"],
-            team_max_size=item["tmax"],
-            fee=0.0,
-            contact_info=item["contact"],
-            rules=item["rules"],
-            eligibility=item["eligibility"],
-            status=item["status"],
-            is_featured=item["featured"],
-            highlights=item.get("highlights", ""),
-            winners_summary=item.get("winners_summary", ""),
-            created_by_id=user_map[item["created_by"]].id,
-        )
-        db.session.add(ev)
-        db.session.flush()
+        ev = {
+            "id": next_seq(COL_EVENTS, db),
+            "title": item["title"],
+            "slug": slugify(item["title"]),
+            "description": item["description"],
+            "banner_url": item["banner_url"],
+            "category_id": cat_map[item["category"]]["id"],
+            "organizing_department_id": dept_map[item["dept"]]["id"] if item["dept"] else None,
+            "participating_branches": item["branches"],
+            "scope": item["scope"],
+            "organizing_club": item["club"],
+            "event_date": item["date"],
+            "start_time": item["start"],
+            "end_time": item["end"],
+            "venue": item["venue"],
+            "reg_start_date": "",
+            "reg_end_date": "",
+            "capacity": item["cap"],
+            "participation_type": item["ptype"],
+            "team_min_size": item["tmin"],
+            "team_max_size": item["tmax"],
+            "fee": 0.0,
+            "contact_info": item["contact"],
+            "rules": item["rules"],
+            "eligibility": item["eligibility"],
+            "status": item["status"],
+            "is_featured": item["featured"],
+            "highlights": item.get("highlights", ""),
+            "winners_summary": item.get("winners_summary", ""),
+            "created_by_id": user_map[item["created_by"]]["id"],
+            "created_at": utcnow(),
+            "updated_at": utcnow(),
+        }
+        db[COL_EVENTS].insert_one(ev)
         event_objs.append(ev)
 
         if item.get("faculty"):
             fac_user = user_map[item["faculty"]]
-            db.session.add(
-                FacultyCoordinator(
-                    event_id=ev.id,
-                    user_id=fac_user.id,
-                    department_id=ev.organizing_department_id,
-                )
+            db[COL_FACULTY_COORDS].insert_one(
+                {
+                    "id": next_seq(COL_FACULTY_COORDS, db),
+                    "event_id": ev["id"],
+                    "user_id": fac_user["id"],
+                    "department_id": ev["organizing_department_id"],
+                }
             )
         for org_email, desig in item.get("organizers", []):
-            db.session.add(
-                EventOrganizer(
-                    event_id=ev.id,
-                    user_id=user_map[org_email].id,
-                    designation=desig,
-                )
+            db[COL_EVENT_ORGANIZERS].insert_one(
+                {
+                    "id": next_seq(COL_EVENT_ORGANIZERS, db),
+                    "event_id": ev["id"],
+                    "user_id": user_map[org_email]["id"],
+                    "designation": desig,
+                }
             )
         if item["status"] in ("registration_open", "published", "completed"):
-            db.session.add(
-                Approval(
-                    event_id=ev.id,
-                    reviewer_id=user_map["faculty@vvitu.ac.in"].id,
-                    decision="approved",
-                    remarks="Approved for VVITU academic calendar.",
-                )
+            db[COL_APPROVALS].insert_one(
+                {
+                    "id": next_seq(COL_APPROVALS, db),
+                    "event_id": ev["id"],
+                    "reviewer_id": user_map["faculty@vvitu.ac.in"]["id"],
+                    "decision": "approved",
+                    "remarks": "Approved for VVITU academic calendar.",
+                    "decided_at": utcnow(),
+                }
             )
 
     student_user = user_map["student@vvitu.ac.in"]
@@ -782,96 +799,148 @@ def seed_all() -> None:
     faculty_user = user_map["faculty@vvitu.ac.in"]
 
     reg_code_1 = "VVITU-REG-1001"
-    qr_payload_1 = f"VVITU|REG|{reg_code_1}|EVENT:{event_objs[0].id}|USER:{student_user.id}"
-    reg1 = EventRegistration(
-        registration_code=reg_code_1,
-        event_id=event_objs[0].id,
-        user_id=student_user.id,
-        qr_payload=qr_payload_1,
-        qr_image_base64=generate_qr_base64(qr_payload_1),
-        participant_count=1,
-        status="confirmed",
-        notes="CodeVerse track",
+    qr_payload_1 = f"VVITU|REG|{reg_code_1}|EVENT:{event_objs[0]['id']}|USER:{student_user['id']}"
+    db[COL_REGISTRATIONS].insert_one(
+        {
+            "id": next_seq(COL_REGISTRATIONS, db),
+            "registration_code": reg_code_1,
+            "event_id": event_objs[0]["id"],
+            "user_id": student_user["id"],
+            "team_id": None,
+            "qr_payload": qr_payload_1,
+            "qr_image_base64": generate_qr_base64(qr_payload_1),
+            "participant_count": 1,
+            "status": "confirmed",
+            "notes": "CodeVerse track",
+            "registered_at": utcnow(),
+        }
     )
-    db.session.add(reg1)
 
-    team = Team(
-        event_id=event_objs[3].id,
-        name="Namburu Innovators",
-        leader_id=student_user.id,
-        team_code="TEAM-INNO-01",
+    team = {
+        "id": next_seq(COL_TEAMS, db),
+        "event_id": event_objs[3]["id"],
+        "name": "Namburu Innovators",
+        "leader_id": student_user["id"],
+        "team_code": "TEAM-INNO-01",
+        "created_at": utcnow(),
+    }
+    db[COL_TEAMS].insert_one(team)
+    db[COL_TEAM_MEMBERS].insert_many(
+        [
+            {
+                "id": next_seq(COL_TEAM_MEMBERS, db),
+                "team_id": team["id"],
+                "user_id": student_user["id"],
+                "member_name": student_user["full_name"],
+                "member_email": student_user["email"],
+                "student_id": student_user["student_id"],
+                "role_in_team": "Leader",
+            },
+            {
+                "id": next_seq(COL_TEAM_MEMBERS, db),
+                "team_id": team["id"],
+                "user_id": tejaswini_user["id"],
+                "member_name": tejaswini_user["full_name"],
+                "member_email": tejaswini_user["email"],
+                "student_id": tejaswini_user["student_id"],
+                "role_in_team": "Member",
+            },
+        ]
     )
-    db.session.add(team)
-    db.session.flush()
-    db.session.add_all([
-        TeamMember(team_id=team.id, user_id=student_user.id, member_name=student_user.full_name, member_email=student_user.email, student_id=student_user.student_id, role_in_team="Leader"),
-        TeamMember(team_id=team.id, user_id=tejaswini_user.id, member_name=tejaswini_user.full_name, member_email=tejaswini_user.email, student_id=tejaswini_user.student_id, role_in_team="Member"),
-    ])
     reg_code_2 = "VVITU-REG-1002"
-    qr_payload_2 = f"VVITU|REG|{reg_code_2}|EVENT:{event_objs[3].id}|USER:{student_user.id}"
-    reg2 = EventRegistration(
-        registration_code=reg_code_2,
-        event_id=event_objs[3].id,
-        user_id=student_user.id,
-        team_id=team.id,
-        qr_payload=qr_payload_2,
-        qr_image_base64=generate_qr_base64(qr_payload_2),
-        participant_count=2,
-        status="confirmed",
-        notes="Team: Namburu Innovators",
+    qr_payload_2 = f"VVITU|REG|{reg_code_2}|EVENT:{event_objs[3]['id']}|USER:{student_user['id']}"
+    db[COL_REGISTRATIONS].insert_one(
+        {
+            "id": next_seq(COL_REGISTRATIONS, db),
+            "registration_code": reg_code_2,
+            "event_id": event_objs[3]["id"],
+            "user_id": student_user["id"],
+            "team_id": team["id"],
+            "qr_payload": qr_payload_2,
+            "qr_image_base64": generate_qr_base64(qr_payload_2),
+            "participant_count": 2,
+            "status": "confirmed",
+            "notes": "Team: Namburu Innovators",
+            "registered_at": utcnow(),
+        }
     )
-    db.session.add(reg2)
 
     archive_ev = event_objs[-1]
     reg_code_3 = "VVITU-REG-0881"
-    qr_payload_3 = f"VVITU|REG|{reg_code_3}|EVENT:{archive_ev.id}|USER:{student_user.id}"
-    reg3 = EventRegistration(
-        registration_code=reg_code_3,
-        event_id=archive_ev.id,
-        user_id=student_user.id,
-        qr_payload=qr_payload_3,
-        qr_image_base64=generate_qr_base64(qr_payload_3),
-        participant_count=1,
-        status="confirmed",
-        notes="IEEE Paper Track",
+    qr_payload_3 = f"VVITU|REG|{reg_code_3}|EVENT:{archive_ev['id']}|USER:{student_user['id']}"
+    reg3 = {
+        "id": next_seq(COL_REGISTRATIONS, db),
+        "registration_code": reg_code_3,
+        "event_id": archive_ev["id"],
+        "user_id": student_user["id"],
+        "team_id": None,
+        "qr_payload": qr_payload_3,
+        "qr_image_base64": generate_qr_base64(qr_payload_3),
+        "participant_count": 1,
+        "status": "confirmed",
+        "notes": "IEEE Paper Track",
+        "registered_at": utcnow(),
+    }
+    db[COL_REGISTRATIONS].insert_one(reg3)
+
+    db[COL_ATTENDANCE].insert_one(
+        {
+            "id": next_seq(COL_ATTENDANCE, db),
+            "registration_id": reg3["id"],
+            "event_id": archive_ev["id"],
+            "user_id": student_user["id"],
+            "marked_by_id": org_user["id"],
+            "marked_at": utcnow(),
+        }
     )
-    db.session.add(reg3)
-    db.session.flush()
 
-    db.session.add(
-        Attendance(
-            registration_id=reg3.id,
-            event_id=archive_ev.id,
-            user_id=student_user.id,
-            marked_by_id=org_user.id,
-        )
+    gallery_specs = [
+        (event_objs[0]["id"], "SPARDHA – ACM Computing Fest", "/assets/acm-vvitu.png", "CSE, IT, AI & ML, and AI & DS chapters"),
+        (event_objs[4]["id"], "AIKYA – ECE IETE Tech Fest", "/assets/aikya-ece.png", "Electronics & Communication spot events and labs"),
+        (event_objs[8]["id"], "AMEYA – Mechanical Auto Expo", "/assets/ameya-mech.png", "Mechanical CAD, robotics, and machinery showcases"),
+        (event_objs[9]["id"], "Prayukti – Civil R&B Conclave", "/assets/prayukti-civil.jpg", "Civil structural modeling and field workshops"),
+        (event_objs[7]["id"], "EXOUSIA – EEE Power Symposium", "/assets/exousia-eee.jpg", "Electrical smart grid and power systems"),
+        (event_objs[3]["id"], "INNOSPIRIT – University Hackathon", "/assets/innospirit.png", "Campus-wide innovation hackathon"),
+    ]
+    db[COL_GALLERIES].insert_many(
+        [
+            {
+                "id": next_seq(COL_GALLERIES, db),
+                "event_id": eid,
+                "title": title,
+                "image_url": img_url,
+                "caption": caption,
+                "uploaded_by_id": org_user["id"],
+                "created_at": utcnow(),
+            }
+            for eid, title, img_url, caption in gallery_specs
+        ]
     )
 
-    db.session.add_all([
-        EventGallery(event_id=event_objs[0].id, title="SPARDHA – ACM Computing Fest", image_url="/assets/acm-vvitu.png", caption="CSE, IT, AI & ML, and AI & DS chapters", uploaded_by_id=org_user.id),
-        EventGallery(event_id=event_objs[4].id, title="AIKYA – ECE IETE Tech Fest", image_url="/assets/aikya-ece.png", caption="Electronics & Communication spot events and labs", uploaded_by_id=org_user.id),
-        EventGallery(event_id=event_objs[8].id, title="AMEYA – Mechanical Auto Expo", image_url="/assets/ameya-mech.png", caption="Mechanical CAD, robotics, and machinery showcases", uploaded_by_id=org_user.id),
-        EventGallery(event_id=event_objs[9].id, title="Prayukti – Civil R&B Conclave", image_url="/assets/prayukti-civil.jpg", caption="Civil structural modeling and field workshops", uploaded_by_id=org_user.id),
-        EventGallery(event_id=event_objs[7].id, title="EXOUSIA – EEE Power Symposium", image_url="/assets/exousia-eee.jpg", caption="Electrical smart grid and power systems", uploaded_by_id=org_user.id),
-        EventGallery(event_id=event_objs[3].id, title="INNOSPIRIT – University Hackathon", image_url="/assets/innospirit.png", caption="Campus-wide innovation hackathon", uploaded_by_id=org_user.id),
-    ])
-
-    db.session.add_all([
-        Notification(
-            user_id=student_user.id,
-            title="Registration Confirmed: SPARDHA",
-            message="Confirmation ID VVITU-REG-1001 for SPARDHA – ACM National Technical Fest is active. No fee required.",
-            category="registration",
-            link="/my-registrations",
-        ),
-        Notification(
-            user_id=faculty_user.id,
-            title="2 Event Proposals Pending Approval",
-            message="IIC Startup Pitch and IEEE Cybersecurity Club Session are awaiting Faculty Coordinator review.",
-            category="approval",
-            link="/faculty/approvals",
-        ),
-    ])
+    db[COL_NOTIFICATIONS].insert_many(
+        [
+            {
+                "id": next_seq(COL_NOTIFICATIONS, db),
+                "user_id": student_user["id"],
+                "title": "Registration Confirmed: SPARDHA",
+                "message": "Confirmation ID VVITU-REG-1001 for SPARDHA – ACM National Technical Fest is active. No fee required.",
+                "category": "registration",
+                "link": "/my-registrations",
+                "is_read": False,
+                "created_at": utcnow(),
+            },
+            {
+                "id": next_seq(COL_NOTIFICATIONS, db),
+                "user_id": faculty_user["id"],
+                "title": "2 Event Proposals Pending Approval",
+                "message": "IIC Startup Pitch and IEEE Cybersecurity Club Session are awaiting Faculty Coordinator review.",
+                "category": "approval",
+                "link": "/faculty/approvals",
+                "is_read": False,
+                "created_at": utcnow(),
+            },
+        ]
+    )
 
     settings = [
         ("university_name", "Vasireddy Venkatadri International Technological University (VVITU)"),
@@ -881,34 +950,28 @@ def seed_all() -> None:
         ("contact_email", "events@vvitu.ac.in"),
         ("contact_phone", "+91-863-2293336"),
     ]
-    for k, v in settings:
-        db.session.add(PlatformSetting(key=k, value=v))
+    db[COL_SETTINGS].insert_many([{"key": k, "value": v, "updated_at": utcnow()} for k, v in settings])
 
-    db.session.add(
-        AuditLog(
-            actor_id=user_map["superadmin@vvitu.ac.in"].id,
-            action="SYSTEM_SEED",
-            entity_type="platform",
-            entity_id="init",
-            details="Initialized VVITU EventHub with 10 departments, verified HODs, 12 categories, and free campus events.",
-        )
+    db[COL_AUDIT_LOGS].insert_one(
+        {
+            "id": next_seq(COL_AUDIT_LOGS, db),
+            "actor_id": user_map["superadmin@vvitu.ac.in"]["id"],
+            "action": "SYSTEM_SEED",
+            "entity_type": "platform",
+            "entity_id": "init",
+            "details": "Initialized VVITU EventHub with 10 departments, verified HODs, 12 categories, and free campus events.",
+            "ip_address": "",
+            "created_at": utcnow(),
+        }
     )
-    db.session.commit()
 
 
-def ensure_schema_and_sync() -> None:
-    """Safely upgrade existing local SQLite DBs and sync updated VVITU catalog data."""
-    inspector = inspect(db.engine)
-    if "event_registrations" in inspector.get_table_names():
-        cols = {c["name"] for c in inspector.get_columns("event_registrations")}
-        if "participant_count" not in cols:
-            db.session.execute(
-                text("ALTER TABLE event_registrations ADD COLUMN participant_count INTEGER NOT NULL DEFAULT 1")
-            )
-            db.session.commit()
-
-    if Role.query.first() is None:
-        seed_all()
+def ensure_schema_and_sync(mdb=None) -> None:
+    """Ensure MongoDB indexes exist, seed if empty, and sync VVITU catalog data."""
+    db = mdb if mdb is not None else get_db()
+    ensure_indexes(db)
+    if db[COL_ROLES].find_one() is None:
+        seed_all(db)
         return
 
     dept_updates = [
@@ -925,69 +988,96 @@ def ensure_schema_and_sync() -> None:
     ]
     dept_map = {}
     for code, name, hod, chapter, fest, branch_name in dept_updates:
-        dept = Department.query.filter_by(code=code).first()
+        dept = db[COL_DEPARTMENTS].find_one({"code": code})
         if not dept:
-            dept = Department(code=code, name=name, hod_name=hod, chapter_name=chapter, flagship_fest=fest, is_active=True)
-            db.session.add(dept)
-            db.session.flush()
-            db.session.add(Branch(department_id=dept.id, code=f"{code}-CORE", name=branch_name, is_active=True))
+            dept = {
+                "id": next_seq(COL_DEPARTMENTS, db),
+                "code": code,
+                "name": name,
+                "hod_name": hod,
+                "chapter_name": chapter,
+                "flagship_fest": fest,
+                "is_active": True,
+                "created_at": utcnow(),
+            }
+            db[COL_DEPARTMENTS].insert_one(dept)
+            db[COL_BRANCHES].insert_one(
+                {
+                    "id": next_seq(COL_BRANCHES, db),
+                    "department_id": dept["id"],
+                    "code": f"{code}-CORE",
+                    "name": branch_name,
+                    "is_active": True,
+                }
+            )
         else:
-            dept.name = name
-            dept.hod_name = hod
-            dept.chapter_name = chapter
-            dept.flagship_fest = fest
+            db[COL_DEPARTMENTS].update_one(
+                {"id": dept["id"]},
+                {"$set": {"name": name, "hod_name": hod, "chapter_name": chapter, "flagship_fest": fest}},
+            )
         dept_map[code] = dept
 
-    for ev in Event.query.all():
-        ev.fee = 0.0
+    for ev in db[COL_EVENTS].find():
+        updates: dict = {"fee": 0.0}
+        title = ev["title"]
         for year_tag in (" 2K26", " 2K25", " 2026", " 2025"):
-            if year_tag in ev.title:
-                ev.title = ev.title.replace(year_tag, "")
-        if "2025" in (ev.event_date or ""):
-            ev.event_date = "Annual Edition"
-        upper = ev.title.upper()
+            if year_tag in title:
+                title = title.replace(year_tag, "")
+        updates["title"] = title
+        if "2025" in (ev.get("event_date") or ""):
+            updates["event_date"] = "Annual Edition"
+        upper = title.upper()
         if "SPARDHA" in upper or "CODEVERSE" in upper or "AAVEGA" in upper:
-            ev.banner_url = "/assets/acm-vvitu.png"
+            updates["banner_url"] = "/assets/acm-vvitu.png"
         elif "AMEYA" in upper:
-            ev.banner_url = "/assets/ameya-mech.png"
+            updates["banner_url"] = "/assets/ameya-mech.png"
         elif "AIKYA" in upper or "VIVINYA" in upper:
-            ev.banner_url = "/assets/aikya-ece.png"
+            updates["banner_url"] = "/assets/aikya-ece.png"
         elif "INNOSPIRIT" in upper or "STARTUP" in upper:
-            ev.banner_url = "/assets/innospirit.png"
+            updates["banner_url"] = "/assets/innospirit.png"
         elif "PRAYUKT" in upper:
-            ev.banner_url = "/assets/prayukti-civil.jpg"
+            updates["banner_url"] = "/assets/prayukti-civil.jpg"
         elif "EXOUSIA" in upper:
-            ev.banner_url = "/assets/exousia-eee.jpg"
+            updates["banner_url"] = "/assets/exousia-eee.jpg"
+        db[COL_EVENTS].update_one({"id": ev["id"]}, {"$set": updates})
 
-    cat_dept = EventCategory.query.filter_by(name="Department Events").first() or EventCategory.query.first()
-    creator = User.query.filter_by(email="organizer@vvitu.ac.in").first() or User.query.first()
-    if cat_dept and creator and not Event.query.filter(Event.organizing_department_id == dept_map["CSE-AIDS"].id, Event.scope == "department").first():
-        ev_aids = Event(
-            title="AI & DS Data Science Datathon (SPARDHA Track)",
-            slug="ai-ds-data-science-datathon-spardha-track",
-            description="Department-specific applied machine learning and predictive modeling challenge for AI & Data Science students.",
-            banner_url="/assets/acm-vvitu.png",
-            category_id=cat_dept.id,
-            organizing_department_id=dept_map["CSE-AIDS"].id,
-            participating_branches="CSE-AIDS, AI & DS",
-            scope="department",
-            organizing_club="ACM / Data Science Chapter",
-            event_date="2026-02-24",
-            start_time="09:30",
-            end_time="16:30",
-            venue="AI & DS Analytics Lab",
-            capacity=140,
-            participation_type="team",
-            team_min_size=2,
-            team_max_size=4,
-            fee=0.0,
-            contact_info="aids@vvitu.ac.in | HOD: Dr. T. Sudhir",
-            rules="Teams of 2–4 students. Free entry.",
-            eligibility="CSE (AI & DS) students.",
-            status="registration_open",
-            created_by_id=creator.id,
+    cat_dept = db[COL_CATEGORIES].find_one({"name": "Department Events"}) or db[COL_CATEGORIES].find_one()
+    creator = db[COL_USERS].find_one({"email": "organizer@vvitu.ac.in"}) or db[COL_USERS].find_one()
+    if cat_dept and creator and not db[COL_EVENTS].find_one({"organizing_department_id": dept_map["CSE-AIDS"]["id"], "scope": "department"}):
+        db[COL_EVENTS].insert_one(
+            {
+                "id": next_seq(COL_EVENTS, db),
+                "title": "AI & DS Data Science Datathon (SPARDHA Track)",
+                "slug": "ai-ds-data-science-datathon-spardha-track",
+                "description": "Department-specific applied machine learning and predictive modeling challenge for AI & Data Science students.",
+                "banner_url": "/assets/acm-vvitu.png",
+                "category_id": cat_dept["id"],
+                "organizing_department_id": dept_map["CSE-AIDS"]["id"],
+                "participating_branches": "CSE-AIDS, AI & DS",
+                "scope": "department",
+                "organizing_club": "ACM / Data Science Chapter",
+                "event_date": "2026-02-24",
+                "start_time": "09:30",
+                "end_time": "16:30",
+                "venue": "AI & DS Analytics Lab",
+                "reg_start_date": "",
+                "reg_end_date": "",
+                "capacity": 140,
+                "participation_type": "team",
+                "team_min_size": 2,
+                "team_max_size": 4,
+                "fee": 0.0,
+                "contact_info": "aids@vvitu.ac.in | HOD: Dr. T. Sudhir",
+                "rules": "Teams of 2–4 students. Free entry.",
+                "eligibility": "CSE (AI & DS) students.",
+                "status": "registration_open",
+                "is_featured": False,
+                "highlights": "",
+                "winners_summary": "",
+                "created_by_id": creator["id"],
+                "created_at": utcnow(),
+                "updated_at": utcnow(),
+            }
         )
-        db.session.add(ev_aids)
 
-    db.session.commit()
 
