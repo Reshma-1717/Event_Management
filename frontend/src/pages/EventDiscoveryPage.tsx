@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { RotateCcw, Search } from "lucide-react";
 import { EventCard } from "../components/EventCard";
-import { api } from "../lib/api";
+import { api, getCachedSnap } from "../lib/api";
+import type { Department, EventCategory, EventItem } from "../types";
+
+type EventsCatalogData = { items: EventItem[]; total: number; page: number; pages: number };
 
 // Render the public event discovery catalog with search, department, category, scope, and sort filters.
 export function EventDiscoveryPage() {
@@ -15,8 +18,23 @@ export function EventDiscoveryPage() {
   const [participationType, setParticipationType] = useState("");
   const [sort, setSort] = useState("date_asc");
 
-  const { data: departments = [] } = useQuery({ queryKey: ["departments"], queryFn: () => api.listDepartments() });
-  const { data: categories = [] } = useQuery({ queryKey: ["categories"], queryFn: api.listCategories });
+  const isDefaultView = !q && !departmentId && !categoryId && !scope && !participationType && sort === "date_asc";
+  const deptSnap = getCachedSnap<Department[]>("departments");
+  const catSnap = getCachedSnap<EventCategory[]>("categories");
+  const eventsSnap = isDefaultView ? getCachedSnap<EventsCatalogData>("events_default") : undefined;
+
+  const { data: departments = [] } = useQuery({
+    queryKey: ["departments"],
+    queryFn: () => api.listDepartments(),
+    initialData: deptSnap?.data,
+    initialDataUpdatedAt: deptSnap?.ts ?? 0,
+  });
+  const { data: categories = [] } = useQuery({
+    queryKey: ["categories"],
+    queryFn: api.listCategories,
+    initialData: catSnap?.data,
+    initialDataUpdatedAt: catSnap?.ts ?? 0,
+  });
   const { data, isLoading } = useQuery({
     queryKey: ["events", q, departmentId, categoryId, scope, participationType, sort],
     queryFn: () =>
@@ -29,6 +47,9 @@ export function EventDiscoveryPage() {
         sort,
         per_page: 50,
       }),
+    initialData: eventsSnap?.data,
+    initialDataUpdatedAt: eventsSnap?.ts ?? 0,
+    placeholderData: keepPreviousData,
   });
 
   // Clear all active event discovery filters back to the default upcoming view.
@@ -129,8 +150,19 @@ export function EventDiscoveryPage() {
         </div>
       </div>
 
-      {isLoading ? (
-        <div className="p-8 text-center text-slate-500">Loading VVITU events...</div>
+      {isLoading && !data ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {[1, 2, 3, 4, 5, 6].map((n) => (
+            <div key={n} className="bg-white rounded-xl border border-slate-200 overflow-hidden animate-pulse h-80">
+              <div className="h-38 bg-slate-200" />
+              <div className="p-4 space-y-3">
+                <div className="h-4 bg-slate-200 rounded w-3/4" />
+                <div className="h-3 bg-slate-200 rounded w-full" />
+                <div className="h-3 bg-slate-200 rounded w-2/3" />
+              </div>
+            </div>
+          ))}
+        </div>
       ) : data?.items.length ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {data.items.map((ev) => (

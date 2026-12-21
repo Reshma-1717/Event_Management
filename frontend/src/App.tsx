@@ -1,15 +1,22 @@
-import React, { Suspense, lazy } from "react";
+import React, { Suspense, lazy, useEffect } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Layout } from "./components/Layout";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import { api } from "./lib/api";
+import { ForgotPasswordPage, LoginPage, RegisterPage } from "./pages/AuthPages";
+import { EventDetailPage } from "./pages/EventDetailPage";
+import { EventDiscoveryPage } from "./pages/EventDiscoveryPage";
+import {
+  AboutPage,
+  ArchivePage,
+  ChaptersPage,
+  ContactPage,
+  DepartmentsPage,
+  HomePage,
+} from "./pages/PublicPages";
 import type { RoleName } from "./types";
 
-const ForgotPasswordPage = lazy(() => import("./pages/AuthPages").then((m) => ({ default: m.ForgotPasswordPage })));
-const LoginPage = lazy(() => import("./pages/AuthPages").then((m) => ({ default: m.LoginPage })));
-const RegisterPage = lazy(() => import("./pages/AuthPages").then((m) => ({ default: m.RegisterPage })));
-const EventDetailPage = lazy(() => import("./pages/EventDetailPage").then((m) => ({ default: m.EventDetailPage })));
-const EventDiscoveryPage = lazy(() => import("./pages/EventDiscoveryPage").then((m) => ({ default: m.EventDiscoveryPage })));
 const AdminDashboardPage = lazy(() => import("./pages/FacultyAdminPages").then((m) => ({ default: m.AdminDashboardPage })));
 const FacultyDashboardPage = lazy(() => import("./pages/FacultyAdminPages").then((m) => ({ default: m.FacultyDashboardPage })));
 const AttendanceScannerPage = lazy(() => import("./pages/OrganizerPages").then((m) => ({ default: m.AttendanceScannerPage })));
@@ -19,12 +26,6 @@ const ManageEventsPage = lazy(() => import("./pages/OrganizerPages").then((m) =>
 const OrganizerDashboardPage = lazy(() => import("./pages/OrganizerPages").then((m) => ({ default: m.OrganizerDashboardPage })));
 const OrganizerReportsPage = lazy(() => import("./pages/OrganizerPages").then((m) => ({ default: m.OrganizerReportsPage })));
 const ParticipantsPage = lazy(() => import("./pages/OrganizerPages").then((m) => ({ default: m.ParticipantsPage })));
-const AboutPage = lazy(() => import("./pages/PublicPages").then((m) => ({ default: m.AboutPage })));
-const ArchivePage = lazy(() => import("./pages/PublicPages").then((m) => ({ default: m.ArchivePage })));
-const ChaptersPage = lazy(() => import("./pages/PublicPages").then((m) => ({ default: m.ChaptersPage })));
-const ContactPage = lazy(() => import("./pages/PublicPages").then((m) => ({ default: m.ContactPage })));
-const DepartmentsPage = lazy(() => import("./pages/PublicPages").then((m) => ({ default: m.DepartmentsPage })));
-const HomePage = lazy(() => import("./pages/PublicPages").then((m) => ({ default: m.HomePage })));
 const MyRegistrationsPage = lazy(() => import("./pages/StudentPages").then((m) => ({ default: m.MyRegistrationsPage })));
 const MyTeamsPage = lazy(() => import("./pages/StudentPages").then((m) => ({ default: m.MyTeamsPage })));
 const NotificationsPage = lazy(() => import("./pages/StudentPages").then((m) => ({ default: m.NotificationsPage })));
@@ -35,12 +36,31 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 60_000,
+      gcTime: 15 * 60_000,
       refetchOnWindowFocus: false,
     },
   },
 });
 
-// Render a lightweight fallback indicator while lazy-loaded route chunks download.
+// Preload public campus catalog, departments, categories, and highlights right after startup for zero-delay navigation.
+function WarmupPrefetcher() {
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      queryClient.prefetchQuery({ queryKey: ["public-overview"], queryFn: api.publicOverview });
+      queryClient.prefetchQuery({ queryKey: ["departments"], queryFn: () => api.listDepartments() });
+      queryClient.prefetchQuery({ queryKey: ["categories"], queryFn: api.listCategories });
+      queryClient.prefetchQuery({
+        queryKey: ["events", "", "", "", "", "", "date_asc"],
+        queryFn: () => api.listEvents({ sort: "date_asc", per_page: 50 }),
+      });
+      queryClient.prefetchQuery({ queryKey: ["gallery"], queryFn: () => api.listGallery() });
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return null;
+}
+
+// Render a lightweight fallback indicator while lazy-loaded dashboard chunks download.
 function RouteLoadingFallback() {
   return <div className="p-12 text-center text-sm text-slate-500">Loading VVITU EventHub...</div>;
 }
@@ -85,6 +105,7 @@ const ADMIN_ROLES: RoleName[] = ["college_admin", "super_admin"];
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      <WarmupPrefetcher />
       <AuthProvider>
         <BrowserRouter>
           <Suspense fallback={<RouteLoadingFallback />}>

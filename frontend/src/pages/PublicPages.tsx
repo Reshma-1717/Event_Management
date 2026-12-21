@@ -3,20 +3,33 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, CalendarCheck, ExternalLink, Mail, MapPin, Phone, ShieldCheck, Sparkles, Trophy } from "lucide-react";
 import { EventCard } from "../components/EventCard";
-import { api } from "../lib/api";
+import { api, getCachedSnap } from "../lib/api";
+import type { Department, EventItem, GalleryItem } from "../types";
+
+type PublicOverviewData = Awaited<ReturnType<typeof api.publicOverview>>;
+type EventsCatalogData = { items: EventItem[]; total: number; page: number; pages: number };
 
 // Render VVITU EventHub landing page with campus hero stats, featured events, and upcoming highlights.
 export function HomePage() {
-  const { data: overview } = useQuery({ queryKey: ["public-overview"], queryFn: api.publicOverview });
-  const { data: featuredData } = useQuery({
-    queryKey: ["events", "featured"],
-    queryFn: () => api.listEvents({ featured: true, per_page: 6 }),
+  const overviewSnap = getCachedSnap<PublicOverviewData>("overview");
+  const eventsSnap = getCachedSnap<EventsCatalogData>("events_default");
+
+  const { data: overview } = useQuery({
+    queryKey: ["public-overview"],
+    queryFn: api.publicOverview,
+    initialData: overviewSnap?.data,
+    initialDataUpdatedAt: overviewSnap?.ts ?? 0,
   });
-  const { data: upcomingData } = useQuery({
-    queryKey: ["events", "upcoming"],
-    queryFn: () => api.listEvents({ per_page: 6 }),
+  const { data: catalogData } = useQuery({
+    queryKey: ["events", "", "", "", "", "", "date_asc"],
+    queryFn: () => api.listEvents({ sort: "date_asc", per_page: 50 }),
+    initialData: eventsSnap?.data,
+    initialDataUpdatedAt: eventsSnap?.ts ?? 0,
   });
 
+  const allItems = catalogData?.items || [];
+  const featuredItems = allItems.filter((ev) => ev.is_featured).slice(0, 6);
+  const upcomingItems = allItems.slice(0, 6);
   const stats = overview?.stats || {};
 
   return (
@@ -86,7 +99,7 @@ export function HomePage() {
           </Link>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {(featuredData?.items || []).map((ev) => (
+          {featuredItems.map((ev) => (
             <EventCard key={ev.id} event={ev} />
           ))}
         </div>
@@ -100,7 +113,7 @@ export function HomePage() {
           </div>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {(upcomingData?.items || []).map((ev) => (
+          {upcomingItems.map((ev) => (
             <EventCard key={ev.id} event={ev} />
           ))}
         </div>
@@ -111,7 +124,13 @@ export function HomePage() {
 
 // Render VVITU history, industry CoE labs, governance highlights, and verified university achievements.
 export function AboutPage() {
-  const { data: overview } = useQuery({ queryKey: ["public-overview"], queryFn: api.publicOverview });
+  const overviewSnap = getCachedSnap<PublicOverviewData>("overview");
+  const { data: overview } = useQuery({
+    queryKey: ["public-overview"],
+    queryFn: api.publicOverview,
+    initialData: overviewSnap?.data,
+    initialDataUpdatedAt: overviewSnap?.ts ?? 0,
+  });
   const about = (overview?.about || {}) as Record<string, string | number>;
   const achievements = (overview?.achievements || []) as {
     title: string;
@@ -213,7 +232,13 @@ export function AboutPage() {
 
 // Render all 10 VVITU engineering departments with HOD names, chapters, flagship fests, and branch links.
 export function DepartmentsPage() {
-  const { data: departments = [] } = useQuery({ queryKey: ["departments"], queryFn: () => api.listDepartments() });
+  const deptSnap = getCachedSnap<Department[]>("departments");
+  const { data: departments = [] } = useQuery({
+    queryKey: ["departments"],
+    queryFn: () => api.listDepartments(),
+    initialData: deptSnap?.data,
+    initialDataUpdatedAt: deptSnap?.ts ?? 0,
+  });
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 space-y-6">
@@ -260,7 +285,13 @@ export function DepartmentsPage() {
 
 // Render searchable directory of all 21 SAC councils and 9 technical student chapters.
 export function ChaptersPage() {
-  const { data } = useQuery({ queryKey: ["public-overview"], queryFn: api.publicOverview });
+  const overviewSnap = getCachedSnap<PublicOverviewData>("overview");
+  const { data } = useQuery({
+    queryKey: ["public-overview"],
+    queryFn: api.publicOverview,
+    initialData: overviewSnap?.data,
+    initialDataUpdatedAt: overviewSnap?.ts ?? 0,
+  });
   const [search, setSearch] = useState("");
   const [viewMode, setViewMode] = useState<"all" | "councils" | "chapters">("all");
 
@@ -418,12 +449,24 @@ export function ChaptersPage() {
 
 // Render accredited milestones, past event winners, and department festival highlight cards.
 export function ArchivePage() {
-  const { data: overview } = useQuery({ queryKey: ["public-overview"], queryFn: api.publicOverview });
+  const overviewSnap = getCachedSnap<PublicOverviewData>("overview");
+  const gallerySnap = getCachedSnap<GalleryItem[]>("gallery");
+  const { data: overview } = useQuery({
+    queryKey: ["public-overview"],
+    queryFn: api.publicOverview,
+    initialData: overviewSnap?.data,
+    initialDataUpdatedAt: overviewSnap?.ts ?? 0,
+  });
   const { data: pastEvents } = useQuery({
     queryKey: ["events", "archive"],
     queryFn: () => api.listEvents({ archive: true, per_page: 24 }),
   });
-  const { data: highlights = [] } = useQuery({ queryKey: ["gallery"], queryFn: () => api.listGallery() });
+  const { data: highlights = [] } = useQuery({
+    queryKey: ["gallery"],
+    queryFn: () => api.listGallery(),
+    initialData: gallerySnap?.data,
+    initialDataUpdatedAt: gallerySnap?.ts ?? 0,
+  });
 
   const achievements = (overview?.achievements || []) as {
     title: string;
