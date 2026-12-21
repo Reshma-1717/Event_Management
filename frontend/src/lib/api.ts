@@ -10,6 +10,30 @@ import type {
 } from "../types";
 
 const TOKEN_KEY = "vvitu_eventhub_jwt";
+const SNAP_PREFIX = "vvitu_snap_v1_";
+
+// Read a locally cached API snapshot and timestamp from localStorage for instant 0ms UI rendering.
+export function getCachedSnap<T>(key: string): { data: T; ts: number } | undefined {
+  try {
+    const raw = localStorage.getItem(`${SNAP_PREFIX}${key}`);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as { data?: T; ts?: number };
+    if (parsed && parsed.data !== undefined && typeof parsed.ts === "number") {
+      return { data: parsed.data, ts: parsed.ts };
+    }
+  } catch {
+  }
+  return undefined;
+}
+
+// Save an API response snapshot into browser localStorage without blocking rendering.
+export function setCachedSnap<T>(key: string, data: T): T {
+  try {
+    localStorage.setItem(`${SNAP_PREFIX}${key}`, JSON.stringify({ data, ts: Date.now() }));
+  } catch {
+  }
+  return data;
+}
 
 // Retrieve the stored JWT authentication token from browser localStorage.
 export function getToken(): string {
@@ -64,8 +88,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  publicOverview: () =>
-    request<{
+  publicOverview: async () => {
+    const data = await request<{
       stats: Record<string, number>;
       clubs: { name: string; departments: string; flagship: string; focus: string; image_url?: string }[];
       sac_councils: { number: number; name: string; events: string[]; focus: string; image_url: string }[];
@@ -79,7 +103,9 @@ export const api = {
       }[];
       about: Record<string, string | number>;
       settings: Record<string, string>;
-    }>("/api/public/overview"),
+    }>("/api/public/overview");
+    return setCachedSnap("overview", data);
+  },
   submitContact: (payload: { name: string; email: string; message: string }) =>
     request<{ message: string }>("/api/contact", { method: "POST", body: JSON.stringify(payload) }),
 
@@ -133,23 +159,39 @@ export const api = {
     request<User>("/api/auth/me", { method: "PATCH", body: JSON.stringify(payload) }),
   logout: () => request<{ message: string }>("/api/auth/logout", { method: "POST" }),
 
-  listDepartments: (includeInactive = false) =>
-    request<Department[]>(`/api/departments?include_inactive=${includeInactive}`),
+  listDepartments: async (includeInactive = false) => {
+    const data = await request<Department[]>(`/api/departments?include_inactive=${includeInactive}`);
+    return includeInactive ? data : setCachedSnap("departments", data);
+  },
   createDepartment: (payload: Record<string, unknown>) =>
     request<Department>("/api/departments", { method: "POST", body: JSON.stringify(payload) }),
   updateDepartment: (id: number, payload: Record<string, unknown>) =>
     request<Department>(`/api/departments/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   addBranch: (deptId: number, payload: { code: string; name: string }) =>
     request(`/api/departments/${deptId}/branches`, { method: "POST", body: JSON.stringify(payload) }),
-  listCategories: () => request<EventCategory[]>("/api/categories"),
+  listCategories: async () => setCachedSnap("categories", await request<EventCategory[]>("/api/categories")),
 
-  listEvents: (params: Record<string, string | number | boolean | undefined> = {}) => {
+  listEvents: async (params: Record<string, string | number | boolean | undefined> = {}) => {
     const qs = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== "" && v !== false) qs.set(k, String(v));
     });
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
-    return request<{ items: EventItem[]; total: number; page: number; pages: number }>(`/api/events${suffix}`);
+    const data = await request<{ items: EventItem[]; total: number; page: number; pages: number }>(`/api/events${suffix}`);
+    const isDefaultCatalog =
+      !params.q &&
+      !params.department_id &&
+      !params.category_id &&
+      !params.scope &&
+      !params.participation_type &&
+      !params.featured &&
+      !params.archive &&
+      !params.include_all &&
+      (!params.sort || params.sort === "date_asc");
+    if (isDefaultCatalog) {
+      setCachedSnap("events_default", data);
+    }
+    return data;
   },
   getEvent: (id: number | string) => request<EventItem>(`/api/events/${id}`),
   createEvent: (payload: Record<string, unknown>) =>
@@ -244,8 +286,10 @@ export const api = {
   markAllNotificationsRead: () =>
     request<{ message: string }>("/api/notifications/read-all", { method: "POST" }),
 
-  listGallery: (eventId?: number) =>
-    request<GalleryItem[]>(`/api/gallery${eventId ? `?event_id=${eventId}` : ""}`),
+  listGallery: async (eventId?: number) => {
+    const data = await request<GalleryItem[]>(`/api/gallery${eventId ? `?event_id=${eventId}` : ""}`);
+    return eventId ? data : setCachedSnap("gallery", data);
+  },
   uploadGalleryImage: (eventId: number, formData: FormData) =>
     request<GalleryItem>(`/api/events/${eventId}/gallery`, { method: "POST", body: formData }),
   deleteGalleryItem: (id: number) => request<void>(`/api/gallery/${id}`, { method: "DELETE" }),
