@@ -5,6 +5,7 @@ import { Bell, Calendar, CheckCheck, QrCode, Users, XCircle } from "lucide-react
 import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
 
+// Render the student dashboard summary with active registrations, attendance count, and recent notifications.
 export function StudentDashboardPage() {
   const { user } = useAuth();
   const { data: regs = [] } = useQuery({ queryKey: ["my-registrations"], queryFn: api.myRegistrations });
@@ -81,6 +82,7 @@ export function StudentDashboardPage() {
   );
 }
 
+// Render the editable student profile page for updating department, branch, year, section, and student ID.
 export function ProfilePage() {
   const { user, refreshUser } = useAuth();
   const { data: departments = [] } = useQuery({ queryKey: ["departments"], queryFn: () => api.listDepartments() });
@@ -99,6 +101,7 @@ export function ProfilePage() {
 
   const selectedDept = departments.find((d) => String(d.id) === form.department_id);
 
+  // Save updated student profile details via /api/auth/me and refresh auth context.
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setStatusMsg("");
@@ -211,11 +214,13 @@ export function ProfilePage() {
   );
 }
 
+// Render all confirmed and cancelled event registrations for the logged-in student.
 export function MyRegistrationsPage() {
   const qc = useQueryClient();
   const { data: regs = [] } = useQuery({ queryKey: ["my-registrations"], queryFn: api.myRegistrations });
   const [msg, setMsg] = useState("");
 
+  // Cancel a pending confirmed registration and refresh the student's registrations list.
   const handleCancel = async (id: number) => {
     try {
       await api.cancelRegistration(id);
@@ -280,12 +285,14 @@ export function MyRegistrationsPage() {
   );
 }
 
+// Render student event teams and allow team leaders to add team members.
 export function MyTeamsPage() {
   const qc = useQueryClient();
   const { data: teams = [] } = useQuery({ queryKey: ["my-teams"], queryFn: api.myTeams });
   const [newMember, setNewMember] = useState<Record<number, { member_name: string; member_email: string; student_id: string }>>({});
   const [err, setErr] = useState("");
 
+  // Add a new member to a team led by the current student and reload team records.
   const handleAdd = async (teamId: number) => {
     setErr("");
     const m = newMember[teamId];
@@ -363,15 +370,18 @@ export function MyTeamsPage() {
   );
 }
 
+// Render the in-app notification inbox with single-item and mark-all-read actions.
 export function NotificationsPage() {
   const qc = useQueryClient();
   const { data } = useQuery({ queryKey: ["notifications"], queryFn: api.notifications });
 
+  // Mark an individual notification as read and refresh unread badge counts.
   const markRead = async (id: number) => {
     await api.markNotificationRead(id);
     qc.invalidateQueries({ queryKey: ["notifications"] });
   };
 
+  // Mark all unread notifications for the logged-in user as read.
   const markAll = async () => {
     await api.markAllNotificationsRead();
     qc.invalidateQueries({ queryKey: ["notifications"] });

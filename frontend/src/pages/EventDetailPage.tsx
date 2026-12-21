@@ -6,6 +6,7 @@ import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
 import type { Registration } from "../types";
 
+// Render full event overview, rules, eligibility, highlights gallery, and solo/team registration form.
 export function EventDetailPage() {
   const { id } = useParams();
   const { user } = useAuth();
@@ -36,12 +37,14 @@ export function EventDetailPage() {
     return <div className="max-w-5xl mx-auto px-4 py-12 text-center text-slate-500">Loading event details...</div>;
   }
 
+  // Append an empty team member input row up to the event's allowed team capacity.
   const addMemberRow = () => {
     const maxCap = Math.min(ev.team_max_size, Number(participantCount) || ev.team_max_size);
     if (members.length + 1 >= maxCap) return;
     setMembers([...members, { member_name: "", member_email: "", student_id: "" }]);
   };
 
+  // Validate solo/team participant counts and submit an event registration to /api/registrations.
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");

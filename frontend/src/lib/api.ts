@@ -11,10 +11,12 @@ import type {
 
 const TOKEN_KEY = "vvitu_eventhub_jwt";
 
+// Retrieve the stored JWT authentication token from browser localStorage.
 export function getToken(): string {
   return localStorage.getItem(TOKEN_KEY) || "";
 }
 
+// Persist or clear the JWT authentication token in browser localStorage.
 export function setToken(token: string): void {
   if (token) {
     localStorage.setItem(TOKEN_KEY, token);
@@ -23,6 +25,7 @@ export function setToken(token: string): void {
   }
 }
 
+// Execute an HTTP request against the Flask API with automatic JWT authorization and error parsing.
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
   const token = getToken();
@@ -80,21 +83,33 @@ export const api = {
   submitContact: (payload: { name: string; email: string; message: string }) =>
     request<{ message: string }>("/api/contact", { method: "POST", body: JSON.stringify(payload) }),
 
+  // Authenticate using email and password credentials.
   login: (payload: { email: string; password: string }) =>
     request<{ access_token: string; user: User }>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  // Fetch Google OAuth configuration status and client ID from the backend.
+  googleConfig: () => request<{ enabled: boolean; client_id: string }>("/api/auth/google/config"),
+  // Verify a Google Identity Services ID token with the backend and issue a JWT session.
+  googleLogin: (credential: string) =>
+    request<{ access_token: string; user: User }>("/api/auth/google", {
+      method: "POST",
+      body: JSON.stringify({ credential }),
+    }),
+  // Register a new student or organizer account.
   register: (payload: Record<string, unknown>) =>
     request<{ access_token: string; user: User }>("/api/auth/register", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  // Request a 30-minute password reset token via email or non-SMTP fallback.
   forgotPassword: (email: string) =>
-    request<{ message: string; dev_reset_token?: string }>("/api/auth/forgot-password", {
+    request<{ message: string; email_sent?: boolean; dev_reset_token?: string }>("/api/auth/forgot-password", {
       method: "POST",
       body: JSON.stringify({ email }),
     }),
+  // Complete password reset using a valid token and new password.
   resetPassword: (payload: { token: string; new_password: string }) =>
     request<{ message: string }>("/api/auth/reset-password", {
       method: "POST",

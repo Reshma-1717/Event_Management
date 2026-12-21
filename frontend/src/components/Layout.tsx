@@ -5,6 +5,7 @@ import { Bell, LogOut, Menu, Shield, UserCheck, Users, X } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
 
+// Render the shared VVITU header navbar, role-based portal links, notification bell, and campus footer.
 export function Layout({ children }: { children: React.ReactNode }) {
   const { user, logout, hasRole } = useAuth();
   const navigate = useNavigate();
@@ -29,11 +30,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const isFaculty = hasRole("faculty_coordinator", "dept_coordinator", "college_admin", "super_admin");
   const isAdmin = hasRole("college_admin", "super_admin");
 
+  // Compute active/inactive Tailwind class names for top navigation links.
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     `px-3 py-2 rounded-lg text-sm font-semibold transition-colors ${
       isActive ? "bg-[#174A80] text-white" : "text-[#172B45] hover:bg-[#F3F6FA]"
     }`;
 
+  // Sign out of the current user session and navigate back to /login.
   const handleLogout = async () => {
     await logout();
     navigate("/login");

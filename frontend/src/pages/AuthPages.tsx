@@ -1,20 +1,25 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, ArrowLeft, KeyRound, Lock, Mail, UserPlus } from "lucide-react";
+import { AlertCircle, ArrowLeft, CheckCircle2, KeyRound, Lock, Mail, UserPlus } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
-import type { RoleName } from "../types";
+import type { RoleName, User } from "../types";
 
-const DEMO_ACCOUNTS: { label: string; email: string; password: string; role: RoleName }[] = [
-  { label: "Student", email: "student@vvitu.ac.in", password: "Student@123", role: "student" },
-  { label: "Organizer", email: "organizer@vvitu.ac.in", password: "Organizer@123", role: "student_organizer" },
-  { label: "Dept Coord", email: "deptcoord@vvitu.ac.in", password: "DeptCoord@123", role: "dept_coordinator" },
-  { label: "Faculty", email: "faculty@vvitu.ac.in", password: "Faculty@123", role: "faculty_coordinator" },
-  { label: "Admin", email: "admin@vvitu.ac.in", password: "Admin@123", role: "college_admin" },
-  { label: "Super Admin", email: "superadmin@vvitu.ac.in", password: "SuperAdmin@123", role: "super_admin" },
-];
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: {
+          initialize: (opts: { client_id: string; callback: (resp: { credential?: string }) => void }) => void;
+          renderButton: (el: HTMLElement, opts: Record<string, unknown>) => void;
+        };
+      };
+    };
+  }
+}
 
+// Resolve the default landing route path based on the authenticated user's role.
 function roleHome(role: RoleName): string {
   if (role === "super_admin" || role === "college_admin") return "/admin";
   if (role === "faculty_coordinator" || role === "dept_coordinator") return "/faculty";
@@ -22,6 +27,7 @@ function roleHome(role: RoleName): string {
   return "/dashboard";
 }
 
+// Render the branded VVITU campus split-layout wrapper shared by Login, Register, and Forgot Password pages.
 function AuthCampusShell({ children }: { children: React.ReactNode }) {
   return (
     <div
@@ -64,6 +70,102 @@ function AuthCampusShell({ children }: { children: React.ReactNode }) {
   );
 }
 
+// Render the Google Identity Services Sign-In button when GOOGLE_CLIENT_ID is configured on the server.
+function GoogleSignInSection({
+  onSuccess,
+  onError,
+}: {
+  onSuccess: (user: User) => void;
+  onError: (msg: string) => void;
+}) {
+  const { googleLogin } = useAuth();
+  const btnContainerRef = useRef<HTMLDivElement | null>(null);
+  const [gsiReady, setGsiReady] = useState(false);
+
+  const { data: googleCfg, isLoading } = useQuery({
+    queryKey: ["google-auth-config"],
+    queryFn: () => api.googleConfig(),
+  });
+
+  // Load Google Identity Services script and render the official Sign in with Google button.
+  useEffect(() => {
+    if (!googleCfg?.enabled || !googleCfg.client_id) return;
+    let cancelled = false;
+
+    const initButton = () => {
+      if (cancelled || !window.google?.accounts?.id || !btnContainerRef.current) return;
+      window.google.accounts.id.initialize({
+        client_id: googleCfg.client_id,
+        callback: async (response: { credential?: string }) => {
+          if (!response.credential) {
+            onError("Google Sign-In did not return a credential.");
+            return;
+          }
+          try {
+            const signedInUser = await googleLogin(response.credential);
+            onSuccess(signedInUser);
+          } catch (err) {
+            onError(err instanceof Error ? err.message : "Google Sign-In failed.");
+          }
+        },
+      });
+      btnContainerRef.current.innerHTML = "";
+      window.google.accounts.id.renderButton(btnContainerRef.current, {
+        theme: "outline",
+        size: "large",
+        text: "continue_with",
+        shape: "rectangular",
+        width: 380,
+      });
+      setGsiReady(true);
+    };
+
+    const existingScript = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+    if (window.google?.accounts?.id) {
+      initButton();
+    } else if (existingScript) {
+      existingScript.addEventListener("load", initButton);
+    } else {
+      const script = document.createElement("script");
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      script.defer = true;
+      script.onload = initButton;
+      document.head.appendChild(script);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [googleCfg?.enabled, googleCfg?.client_id]);
+
+  if (isLoading) {
+    return <div className="py-2 text-center text-xs text-slate-500">Checking Google Sign-In...</div>;
+  }
+
+  if (!googleCfg?.enabled) {
+    return (
+      <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-600 flex items-start gap-2.5">
+        <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-white border border-slate-300 font-bold text-[#174A80] shrink-0">
+          G
+        </span>
+        <div>
+          <div className="font-semibold text-[#172B45]">Google Sign-In Ready</div>
+          <div>Set <code>GOOGLE_CLIENT_ID</code> in Render Environment Variables to activate one-tap Google login.</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      <div ref={btnContainerRef} className="flex justify-center min-h-[44px]" />
+      {!gsiReady && <div className="text-center text-xs text-slate-400">Loading Google Sign-In...</div>}
+    </div>
+  );
+}
+
+// Render the Sign In page supporting Google Sign-In and registered email/password login.
 export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
@@ -72,6 +174,7 @@ export function LoginPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  // Submit registered email and password credentials to /api/auth/login.
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -86,28 +189,13 @@ export function LoginPage() {
     }
   };
 
-  const quickLogin = async (acc: (typeof DEMO_ACCOUNTS)[number]) => {
-    setEmail(acc.email);
-    setPassword(acc.password);
-    setError("");
-    setBusy(true);
-    try {
-      const user = await login(acc.email, acc.password);
-      navigate(roleHome(user.role));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign in failed.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <AuthCampusShell>
       <div className="bg-white/95 backdrop-blur rounded-2xl p-6 sm:p-8 shadow-2xl border border-white/60">
-        <div className="flex items-center justify-between mb-6 border-b border-slate-200 pb-4">
+        <div className="flex items-center justify-between mb-5 border-b border-slate-200 pb-4">
           <div>
             <h2 className="text-xl font-bold text-[#172B45]">Sign In to VVITU EventHub</h2>
-            <p className="text-xs text-slate-500">Access your campus dashboard and passes</p>
+            <p className="text-xs text-slate-500">Sign in with Google or your registered VVITU credentials</p>
           </div>
           <Link to="/register" className="text-xs font-semibold text-[#174A80] hover:underline">
             Create Account
@@ -120,6 +208,21 @@ export function LoginPage() {
             <span>{error}</span>
           </div>
         )}
+
+        <div className="mb-5">
+          <GoogleSignInSection
+            onSuccess={(signedUser) => navigate(roleHome(signedUser.role))}
+            onError={(msg) => setError(msg)}
+          />
+        </div>
+
+        <div className="relative flex py-2 items-center mb-4">
+          <div className="flex-grow border-t border-slate-200" />
+          <span className="flex-shrink mx-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            or sign in with email
+          </span>
+          <div className="flex-grow border-t border-slate-200" />
+        </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
@@ -165,28 +268,12 @@ export function LoginPage() {
             {busy ? "Signing in..." : "Sign In"}
           </button>
         </form>
-
-        <div className="mt-6 pt-5 border-t border-slate-200">
-          <div className="text-xs font-semibold text-slate-500 mb-2.5">One-Click Role Demo Sign In:</div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {DEMO_ACCOUNTS.map((acc) => (
-              <button
-                key={acc.email}
-                type="button"
-                disabled={busy}
-                onClick={() => quickLogin(acc)}
-                className="px-2.5 py-2 rounded-lg border border-slate-200 bg-[#F3F6FA] hover:border-[#E87555] hover:bg-[#fdece7] text-xs font-semibold text-[#172B45] transition-colors cursor-pointer"
-              >
-                {acc.label}
-              </button>
-            ))}
-          </div>
-        </div>
       </div>
     </AuthCampusShell>
   );
 }
 
+// Render the student/organizer account registration page with Google Sign-In and department selection.
 export function RegisterPage() {
   const { register } = useAuth();
   const navigate = useNavigate();
@@ -209,6 +296,7 @@ export function RegisterPage() {
 
   const selectedDept = departments.find((d) => String(d.id) === form.department_id);
 
+  // Submit registration details to /api/auth/register and redirect to the role dashboard.
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -245,6 +333,13 @@ export function RegisterPage() {
             {error}
           </div>
         )}
+
+        <div className="mb-4">
+          <GoogleSignInSection
+            onSuccess={(signedUser) => navigate(roleHome(signedUser.role))}
+            onError={(msg) => setError(msg)}
+          />
+        </div>
 
         <form onSubmit={handleSubmit} className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -377,18 +472,26 @@ export function RegisterPage() {
   );
 }
 
+// Render the complete 2-step Forgot Password & Reset Password workflow with email/token verification and confirmation.
 export function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [token, setToken] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [devToken, setDevToken] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [requestBusy, setRequestBusy] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetComplete, setResetComplete] = useState(false);
 
+  // Request a 30-minute password reset token from /api/auth/forgot-password.
   const handleRequest = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     setMessage("");
+    setResetComplete(false);
+    setRequestBusy(true);
     try {
       const res = await api.forgotPassword(email);
       setMessage(res.message);
@@ -398,24 +501,39 @@ export function ForgotPasswordPage() {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to request reset.");
+    } finally {
+      setRequestBusy(false);
     }
   };
 
+  // Validate matching new passwords and complete password update via /api/auth/reset-password.
   const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     setMessage("");
+    if (newPassword !== confirmPassword) {
+      setError("New password and confirm password do not match.");
+      return;
+    }
+    setResetBusy(true);
     try {
       const res = await api.resetPassword({ token, new_password: newPassword });
       setMessage(res.message);
+      setResetComplete(true);
+      setNewPassword("");
+      setConfirmPassword("");
+      setToken("");
+      setDevToken("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Reset failed.");
+    } finally {
+      setResetBusy(false);
     }
   };
 
   return (
     <AuthCampusShell>
-      <div className="bg-white/95 rounded-2xl p-6 sm:p-8 shadow-2xl space-y-6">
+      <div className="bg-white/95 rounded-2xl p-6 sm:p-8 shadow-2xl space-y-5">
         <div className="flex items-center justify-between border-b border-slate-200 pb-3">
           <div className="flex items-center gap-2">
             <KeyRound className="w-5 h-5 text-[#E87555]" />
@@ -426,56 +544,102 @@ export function ForgotPasswordPage() {
           </Link>
         </div>
 
-        {error && <div className="p-3 rounded-lg bg-red-50 text-red-700 text-sm">{error}</div>}
-        {message && <div className="p-3 rounded-lg bg-emerald-50 text-emerald-700 text-sm">{message}</div>}
+        {error && (
+          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+        {message && (
+          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{message}</span>
+          </div>
+        )}
         {devToken && (
-          <div className="p-3 rounded-lg bg-blue-50 text-[#174A80] text-xs break-all">
-            <strong>Local Dev Reset Token:</strong> {devToken}
+          <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-[#174A80] text-xs break-all">
+            <strong>Reset Token (valid 30 mins):</strong> {devToken}
           </div>
         )}
 
-        <form onSubmit={handleRequest} className="space-y-3">
-          <label className="block text-xs font-semibold">
-            1. Request Reset Token (Enter Registered Email)
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-            />
-          </label>
-          <button className="px-4 py-2 rounded-lg bg-[#174A80] text-white text-xs font-semibold cursor-pointer">
-            Generate Reset Token
-          </button>
-        </form>
+        {resetComplete ? (
+          <div className="pt-2 space-y-3">
+            <Link
+              to="/login"
+              className="w-full inline-flex items-center justify-center py-2.5 rounded-lg bg-[#174A80] hover:bg-[#172B45] text-white text-sm font-semibold transition-colors"
+            >
+              Sign In with New Password
+            </Link>
+          </div>
+        ) : (
+          <>
+            <form onSubmit={handleRequest} className="space-y-3">
+              <label className="block text-xs font-semibold text-[#172B45]">
+                1. Request Reset Token (Enter Registered Email)
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="student@vvitu.ac.in"
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={requestBusy}
+                className="px-4 py-2 rounded-lg bg-[#174A80] hover:bg-[#172B45] text-white text-xs font-semibold disabled:opacity-60 cursor-pointer"
+              >
+                {requestBusy ? "Sending Reset Token..." : "Send Reset Token"}
+              </button>
+            </form>
 
-        <form onSubmit={handleReset} className="space-y-3 pt-4 border-t border-slate-200">
-          <label className="block text-xs font-semibold">
-            2. Reset Token
-            <input
-              type="text"
-              required
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-            />
-          </label>
-          <label className="block text-xs font-semibold">
-            New Password
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-            />
-          </label>
-          <button className="px-4 py-2 rounded-lg bg-[#E87555] text-white text-xs font-semibold cursor-pointer">
-            Set New Password
-          </button>
-        </form>
+            <form onSubmit={handleReset} className="space-y-3 pt-4 border-t border-slate-200">
+              <label className="block text-xs font-semibold text-[#172B45]">
+                2. Verification Reset Token
+                <input
+                  type="text"
+                  required
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                  placeholder="Paste reset token"
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                />
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block text-xs font-semibold text-[#172B45]">
+                  New Password (min 6 chars)
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  />
+                </label>
+                <label className="block text-xs font-semibold text-[#172B45]">
+                  Confirm New Password
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  />
+                </label>
+              </div>
+              <button
+                type="submit"
+                disabled={resetBusy}
+                className="px-4 py-2 rounded-lg bg-[#E87555] hover:bg-[#D35F3F] text-white text-xs font-semibold disabled:opacity-60 cursor-pointer"
+              >
+                {resetBusy ? "Updating Password..." : "Set New Password"}
+              </button>
+            </form>
+          </>
+        )}
       </div>
     </AuthCampusShell>
   );
