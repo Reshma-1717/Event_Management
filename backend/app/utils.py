@@ -151,8 +151,79 @@ def notify_user(
     )
 
 
-# Check whether an SMTP or Resend email delivery provider is configured in environment variables.
+# Return configured Google Apps Script or HTTPS email webhook URL from Flask config or environment variables.
+def _configured_email_webhook_url() -> str:
+    try:
+        cfg_val = (current_app.config.get("GOOGLE_SCRIPT_WEBHOOK_URL") or "").strip()
+        if cfg_val:
+            return cfg_val
+    except RuntimeError:
+        pass
+    for key in ("GOOGLE_SCRIPT_WEBHOOK_URL", "GOOGLE_APPS_SCRIPT_URL", "EMAIL_WEBHOOK_URL"):
+        val = (os.getenv(key) or "").strip()
+        if val:
+            return val
+    return ""
+
+
+# Deliver an email payload over HTTPS to a Google Apps Script Web App webhook without requiring an API key.
+def _send_via_google_script_webhook(
+    webhook_url: str,
+    to_email: str,
+    subject: str,
+    body: str,
+    html_body: Optional[str] = None,
+) -> bool:
+    if not webhook_url.lower().startswith(("https://", "http://")):
+        return False
+
+    payload = {
+        "to": to_email,
+        "subject": subject,
+        "body": body,
+        "html": html_body or "",
+        "sender_name": "VVITU EventHub",
+    }
+
+    custom_sender = None
+    try:
+        custom_sender = current_app.config.get("EMAIL_WEBHOOK_SENDER")
+    except RuntimeError:
+        custom_sender = None
+    if callable(custom_sender):
+        return bool(custom_sender(webhook_url, payload))
+
+    try:
+        req = urllib.request.Request(
+            webhook_url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            if not (200 <= resp.status < 300):
+                return False
+            raw_text = resp.read().decode("utf-8", errors="ignore").strip()
+            lowered = raw_text.lower()
+            if lowered.startswith(("<!doctype", "<html")) or "accounts.google.com" in lowered:
+                return False
+            if raw_text.startswith("{"):
+                parsed = json.loads(raw_text)
+                if parsed.get("ok") is False or parsed.get("status") == "error" or parsed.get("error"):
+                    return False
+            return True
+    except Exception as exc:
+        try:
+            current_app.logger.warning("Google Apps Script webhook email failed: %s", exc)
+        except RuntimeError:
+            pass
+        return False
+
+
+# Check whether a Google Apps Script HTTPS webhook, SMTP server, or Resend provider is configured.
 def is_email_configured() -> bool:
+    if _configured_email_webhook_url():
+        return True
     if os.getenv("RESEND_API_KEY", "").strip():
         return True
     user = os.getenv("SMTP_USER", "").strip()
@@ -160,8 +231,38 @@ def is_email_configured() -> bool:
     return bool(user and password)
 
 
-# Send a transactional email (plain text + optional HTML) via Resend API or SMTP (SSL 465 / STARTTLS 587).
+# Send a transactional email via Google Apps Script HTTPS webhook (no API key), falling back to SMTP or Resend.
 def send_email(to_email: str, subject: str, body: str, html_body: Optional[str] = None) -> bool:
+    webhook_url = _configured_email_webhook_url()
+    if webhook_url and _send_via_google_script_webhook(webhook_url, to_email, subject, body, html_body):
+        return True
+
+    user = os.getenv("SMTP_USER", "").strip()
+    password = os.getenv("SMTP_PASSWORD", "").strip()
+    host = os.getenv("SMTP_HOST", "").strip() or ("smtp.gmail.com" if user else "")
+    if host and user and password:
+        try:
+            port = int(os.getenv("SMTP_PORT", "587"))
+            msg = EmailMessage()
+            msg["Subject"] = subject
+            msg["From"] = os.getenv("EMAIL_FROM", "").strip() or user
+            msg["To"] = to_email
+            msg.set_content(body)
+            if html_body:
+                msg.add_alternative(html_body, subtype="html")
+            if port == 465:
+                with smtplib.SMTP_SSL(host, port, timeout=8) as server:
+                    server.login(user, password)
+                    server.send_message(msg)
+            else:
+                with smtplib.SMTP(host, port, timeout=8) as server:
+                    server.starttls()
+                    server.login(user, password)
+                    server.send_message(msg)
+            return True
+        except Exception:
+            pass
+
     resend_key = os.getenv("RESEND_API_KEY", "").strip()
     if resend_key:
         try:
@@ -181,32 +282,7 @@ def send_email(to_email: str, subject: str, body: str, html_body: Optional[str] 
         except Exception:
             pass
 
-    user = os.getenv("SMTP_USER", "").strip()
-    password = os.getenv("SMTP_PASSWORD", "").strip()
-    host = os.getenv("SMTP_HOST", "").strip() or ("smtp.gmail.com" if user else "")
-    if not host or not user or not password:
-        return False
-    try:
-        port = int(os.getenv("SMTP_PORT", "587"))
-        msg = EmailMessage()
-        msg["Subject"] = subject
-        msg["From"] = os.getenv("EMAIL_FROM", "").strip() or user
-        msg["To"] = to_email
-        msg.set_content(body)
-        if html_body:
-            msg.add_alternative(html_body, subtype="html")
-        if port == 465:
-            with smtplib.SMTP_SSL(host, port, timeout=8) as server:
-                server.login(user, password)
-                server.send_message(msg)
-        else:
-            with smtplib.SMTP(host, port, timeout=8) as server:
-                server.starttls()
-                server.login(user, password)
-                server.send_message(msg)
-        return True
-    except Exception:
-        return False
+    return False
 
 
 # Verify a Google Identity Services ID token against Google's tokeninfo API and expected Client ID.
