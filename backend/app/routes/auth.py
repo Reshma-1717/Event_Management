@@ -45,6 +45,9 @@ def _reset_link_base() -> str:
     if configured:
         return configured
     try:
+        origin = (request.headers.get("Origin") or "").strip().rstrip("/")
+        if origin:
+            return origin
         return (request.url_root or "").rstrip("/")
     except RuntimeError:
         return ""
@@ -278,7 +281,7 @@ def login():
     return jsonify({"access_token": token, "user": serialize_user(user, mdb=db)})
 
 
-# Generate a 15-minute 6-digit OTP + reset link, email via SMTP/Resend when configured, and rate-limit requests.
+# Generate a 15-minute 6-digit OTP + reset link, email via Google Apps Script webhook or SMTP when configured, and rate-limit requests.
 @auth_bp.post("/forgot-password")
 def forgot_password():
     limited = check_rate_limit(f"forgot:{request.remote_addr}", max_calls=10, window_seconds=60)

@@ -388,3 +388,78 @@ def test_realtime_otp_forgot_password_and_attempt_limit(client):
         client.post("/api/auth/verify-reset-code", json={"email": "student@vvitu.ac.in", "code": "111111"})
     locked = client.post("/api/auth/verify-reset-code", json={"email": "student@vvitu.ac.in", "code": forgot2.get_json()["dev_reset_code"]})
     assert locked.status_code == 429
+
+
+# Verify Google Apps Script HTTPS webhook email delivery without any API key on both dev and production modes.
+def test_google_apps_script_webhook_email_delivery(app_ctx, client, monkeypatch):
+    from backend.app.utils import is_email_configured, send_email
+
+    sent_payloads: list[tuple[str, dict]] = []
+
+    # Mock webhook sender simulating Google Apps Script HTTPS response without external network calls.
+    def fake_webhook_sender(webhook_url: str, payload: dict) -> bool:
+        sent_payloads.append((webhook_url, payload))
+        return True
+
+    app_ctx.config["GOOGLE_SCRIPT_WEBHOOK_URL"] = "https://script.google.com/macros/s/demo-vvitu-webhook/exec"
+    with app_ctx.app_context():
+        assert is_email_configured() is True
+
+    app_ctx.config["EMAIL_WEBHOOK_SENDER"] = fake_webhook_sender
+    app_ctx.config["TESTING"] = False
+    try:
+        res = client.post("/api/auth/forgot-password", json={"email": "student@vvitu.ac.in"})
+        assert res.status_code == 200
+        body = res.get_json()
+        assert body["email_sent"] is True
+        assert body["delivery_mode"] == "email"
+        assert "dev_reset_code" not in body
+        assert "dev_reset_token" not in body
+        assert len(sent_payloads) == 1
+        hook_url, mail_data = sent_payloads[0]
+        assert hook_url == "https://script.google.com/macros/s/demo-vvitu-webhook/exec"
+        assert mail_data["to"] == "student@vvitu.ac.in"
+        assert "VVITU EventHub" in mail_data["subject"]
+        assert "forgot-password" in mail_data["body"]
+        assert "<span" in mail_data["html"]
+
+        # Simulate webhook failure so forgot-password gracefully falls back to preview mode.
+        app_ctx.config["EMAIL_WEBHOOK_SENDER"] = lambda _url, _payload: False
+        fallback = client.post("/api/auth/forgot-password", json={"email": "student@vvitu.ac.in"})
+        assert fallback.status_code == 200
+        fb_body = fallback.get_json()
+        assert fb_body["email_sent"] is False
+        assert fb_body["delivery_mode"] == "preview"
+        assert len(fb_body["dev_reset_code"]) == 6
+
+        # Exercise real HTTPS webhook parsing path with mocked urllib responses.
+        app_ctx.config.pop("EMAIL_WEBHOOK_SENDER", None)
+
+        # Fake HTTP response context manager for urllib.request.urlopen tests.
+        class _FakeResp:
+            def __init__(self, status: int, body_text: str):
+                self.status = status
+                self._raw = body_text.encode("utf-8")
+
+            def read(self) -> bytes:
+                return self._raw
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        with app_ctx.app_context():
+            monkeypatch.setattr("urllib.request.urlopen", lambda *_a, **_kw: _FakeResp(200, '{"ok": true}'))
+            assert send_email("student@vvitu.ac.in", "Subj", "Text body", "<b>HTML</b>") is True
+
+            monkeypatch.setattr("urllib.request.urlopen", lambda *_a, **_kw: _FakeResp(200, '{"ok": false, "error": "bad"}'))
+            assert send_email("student@vvitu.ac.in", "Subj", "Text body") is False
+
+            monkeypatch.setattr("urllib.request.urlopen", lambda *_a, **_kw: _FakeResp(200, "<html>accounts.google.com</html>"))
+            assert send_email("student@vvitu.ac.in", "Subj", "Text body") is False
+    finally:
+        app_ctx.config["TESTING"] = True
+        app_ctx.config.pop("GOOGLE_SCRIPT_WEBHOOK_URL", None)
+        app_ctx.config.pop("EMAIL_WEBHOOK_SENDER", None)
