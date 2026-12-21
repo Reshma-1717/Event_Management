@@ -22,6 +22,8 @@ export function EventCard({ event }: { event: EventItem }) {
         <img
           src={event.banner_url || "/assets/campus-aerial.jpg"}
           alt={event.title}
+          loading="lazy"
+          decoding="async"
           className="w-full h-full object-cover opacity-80"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-[#172B45]/90 via-[#172B45]/40 to-transparent" />

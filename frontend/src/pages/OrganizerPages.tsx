@@ -525,7 +525,7 @@ export function GalleryManagePage() {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {gallery.map((g) => (
           <div key={g.id} className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-            <img src={g.image_url} alt={g.title} className="w-full h-40 object-cover" />
+            <img src={g.image_url} alt={g.title} loading="lazy" decoding="async" className="w-full h-40 object-cover" />
             <div className="p-3 flex items-center justify-between gap-2">
               <div className="text-xs"><strong>{g.title}</strong><br /><span className="text-slate-500">{g.event_title}</span></div>
               <button
