@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, ArrowLeft, CheckCircle2, KeyRound, Lock, Mail, UserPlus } from "lucide-react";
+import { AlertCircle, ArrowLeft, CheckCircle2, Clock, KeyRound, Lock, Mail, RefreshCw, ShieldCheck, UserPlus } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
 import type { RoleName, User } from "../types";
@@ -472,64 +472,119 @@ export function RegisterPage() {
   );
 }
 
-// Render the complete 2-step Forgot Password & Reset Password workflow with email/token verification and confirmation.
+// Render the real-time stepped Forgot Password & OTP Reset Password wizard (Email -> Verify Code -> New Password -> Done).
 export function ForgotPasswordPage() {
-  const [email, setEmail] = useState("");
-  const [token, setToken] = useState("");
+  const [searchParams] = useSearchParams();
+  const initialToken = searchParams.get("token") || "";
+  const initialEmail = searchParams.get("email") || "";
+
+  const [step, setStep] = useState<"email" | "verify" | "password" | "done">(initialToken ? "password" : "email");
+  const [email, setEmail] = useState(initialEmail);
+  const [codeOrToken, setCodeOrToken] = useState(initialToken);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [devToken, setDevToken] = useState("");
+  const [previewCode, setPreviewCode] = useState("");
+  const [deliveryMode, setDeliveryMode] = useState<"email" | "preview" | "">("");
+  const [expirySeconds, setExpirySeconds] = useState(0);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [requestBusy, setRequestBusy] = useState(false);
-  const [resetBusy, setResetBusy] = useState(false);
-  const [resetComplete, setResetComplete] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  // Request a 30-minute password reset token from /api/auth/forgot-password.
-  const handleRequest = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // Tick down the OTP expiration and resend cooldown timers every second while verifying.
+  useEffect(() => {
+    if (expirySeconds <= 0 && resendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setExpirySeconds((prev) => (prev > 0 ? prev - 1 : 0));
+      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [expirySeconds > 0, resendCooldown > 0]);
+
+  // Format remaining seconds as MM:SS for the OTP expiry countdown display.
+  const formatTimer = (secs: number) => {
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+  };
+
+  // Send a 6-digit OTP verification code and reset link to the user's registered email.
+  const requestReset = async (targetEmail: string) => {
     setError("");
     setMessage("");
-    setResetComplete(false);
-    setRequestBusy(true);
+    setBusy(true);
     try {
-      const res = await api.forgotPassword(email);
+      const res = await api.forgotPassword(targetEmail);
       setMessage(res.message);
-      if (res.dev_reset_token) {
-        setDevToken(res.dev_reset_token);
-        setToken(res.dev_reset_token);
-      }
+      setDeliveryMode(res.email_sent ? "email" : "preview");
+      setPreviewCode(res.dev_reset_code || "");
+      setExpirySeconds((res.expires_in_minutes || 15) * 60);
+      setResendCooldown(30);
+      setStep("verify");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to request reset.");
+      setError(err instanceof Error ? err.message : "Failed to send verification code.");
     } finally {
-      setRequestBusy(false);
+      setBusy(false);
     }
   };
 
-  // Validate matching new passwords and complete password update via /api/auth/reset-password.
-  const handleReset = async (e: React.FormEvent) => {
+  // Submit step 1 form to request a password reset code by email.
+  const handleSendEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await requestReset(email.trim());
+  };
+
+  // Verify the submitted 6-digit OTP code or reset token against /api/auth/verify-reset-code.
+  const handleVerifyCode = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     setMessage("");
+    setBusy(true);
+    try {
+      const res = await api.verifyResetCode({ email: email.trim(), code: codeOrToken.trim() });
+      setMessage(res.message);
+      setStep("password");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Invalid verification code.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Validate password match and complete password update via /api/auth/reset-password.
+  const handleUpdatePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setMessage("");
+    if (newPassword.length < 6) {
+      setError("Password must be at least 6 characters.");
+      return;
+    }
     if (newPassword !== confirmPassword) {
       setError("New password and confirm password do not match.");
       return;
     }
-    setResetBusy(true);
+    setBusy(true);
     try {
-      const res = await api.resetPassword({ token, new_password: newPassword });
+      const res = await api.resetPassword({
+        email: email.trim(),
+        code: codeOrToken.trim(),
+        token: codeOrToken.trim(),
+        new_password: newPassword,
+      });
       setMessage(res.message);
-      setResetComplete(true);
       setNewPassword("");
       setConfirmPassword("");
-      setToken("");
-      setDevToken("");
+      setPreviewCode("");
+      setStep("done");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Reset failed.");
+      setError(err instanceof Error ? err.message : "Could not update password.");
     } finally {
-      setResetBusy(false);
+      setBusy(false);
     }
   };
+
+  const stepIndex = step === "email" ? 1 : step === "verify" ? 2 : step === "password" ? 3 : 4;
 
   return (
     <AuthCampusShell>
@@ -537,11 +592,32 @@ export function ForgotPasswordPage() {
         <div className="flex items-center justify-between border-b border-slate-200 pb-3">
           <div className="flex items-center gap-2">
             <KeyRound className="w-5 h-5 text-[#E87555]" />
-            <h2 className="text-lg font-bold text-[#172B45]">Forgot &amp; Reset Password</h2>
+            <h2 className="text-lg font-bold text-[#172B45]">Account Password Recovery</h2>
           </div>
           <Link to="/login" className="text-xs font-semibold text-[#174A80] hover:underline">
             Back to Sign In
           </Link>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 text-[11px] font-semibold">
+          {[
+            { num: 1, label: "1. Email" },
+            { num: 2, label: "2. Verify Code" },
+            { num: 3, label: "3. New Password" },
+          ].map((s) => (
+            <div
+              key={s.num}
+              className={`py-1.5 px-2 rounded-lg text-center border ${
+                stepIndex > s.num
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                  : stepIndex === s.num
+                    ? "bg-[#174A80] border-[#174A80] text-white"
+                    : "bg-slate-50 border-slate-200 text-slate-400"
+              }`}
+            >
+              {s.label}
+            </div>
+          ))}
         </div>
 
         {error && (
@@ -556,89 +632,153 @@ export function ForgotPasswordPage() {
             <span>{message}</span>
           </div>
         )}
-        {devToken && (
-          <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-[#174A80] text-xs break-all">
-            <strong>Reset Token (valid 30 mins):</strong> {devToken}
-          </div>
-        )}
 
-        {resetComplete ? (
-          <div className="pt-2 space-y-3">
-            <Link
-              to="/login"
-              className="w-full inline-flex items-center justify-center py-2.5 rounded-lg bg-[#174A80] hover:bg-[#172B45] text-white text-sm font-semibold transition-colors"
-            >
-              Sign In with New Password
-            </Link>
-          </div>
-        ) : (
-          <>
-            <form onSubmit={handleRequest} className="space-y-3">
-              <label className="block text-xs font-semibold text-[#172B45]">
-                1. Request Reset Token (Enter Registered Email)
+        {step === "email" && (
+          <form onSubmit={handleSendEmail} className="space-y-4">
+            <p className="text-xs text-slate-600">
+              Enter your registered VVITU EventHub email address. We will send a 6-digit verification code and password reset link valid for 15 minutes.
+            </p>
+            <label className="block text-xs font-semibold text-[#172B45]">
+              Registered Email Address
+              <div className="relative mt-1">
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="student@vvitu.ac.in"
-                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm"
                 />
-              </label>
-              <button
-                type="submit"
-                disabled={requestBusy}
-                className="px-4 py-2 rounded-lg bg-[#174A80] hover:bg-[#172B45] text-white text-xs font-semibold disabled:opacity-60 cursor-pointer"
-              >
-                {requestBusy ? "Sending Reset Token..." : "Send Reset Token"}
-              </button>
-            </form>
-
-            <form onSubmit={handleReset} className="space-y-3 pt-4 border-t border-slate-200">
-              <label className="block text-xs font-semibold text-[#172B45]">
-                2. Verification Reset Token
-                <input
-                  type="text"
-                  required
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  placeholder="Paste reset token"
-                  className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-                />
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="block text-xs font-semibold text-[#172B45]">
-                  New Password (min 6 chars)
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-                  />
-                </label>
-                <label className="block text-xs font-semibold text-[#172B45]">
-                  Confirm New Password
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-                  />
-                </label>
               </div>
+            </label>
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full py-2.5 rounded-lg bg-[#174A80] hover:bg-[#172B45] text-white text-sm font-semibold disabled:opacity-60 cursor-pointer"
+            >
+              {busy ? "Sending Verification Code..." : "Send Verification Code"}
+            </button>
+          </form>
+        )}
+
+        {step === "verify" && (
+          <form onSubmit={handleVerifyCode} className="space-y-4">
+            <div className="flex items-center justify-between text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+              <span>Sent to <strong>{email}</strong></span>
+              <span className="inline-flex items-center gap-1 font-mono font-bold text-[#174A80]">
+                <Clock className="w-3.5 h-3.5 text-[#E87555]" /> {formatTimer(expirySeconds)}
+              </span>
+            </div>
+
+            {deliveryMode === "preview" && previewCode && (
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
+                <div className="font-bold">SMTP Mail Not Configured Yet (Instant OTP Mode)</div>
+                <div>
+                  Enter this 6-digit code below: <strong className="font-mono text-sm tracking-widest text-[#172B45]">{previewCode}</strong>
+                </div>
+                <div className="text-[11px] text-amber-800">
+                  Add <code>SMTP_USER</code> + <code>SMTP_PASSWORD</code> (or <code>RESEND_API_KEY</code>) in Render to deliver this directly to Gmail inboxes.
+                </div>
+              </div>
+            )}
+
+            <label className="block text-xs font-semibold text-[#172B45]">
+              Enter 6-Digit Verification Code
+              <input
+                type="text"
+                required
+                value={codeOrToken}
+                onChange={(e) => setCodeOrToken(e.target.value)}
+                placeholder="e.g. 482915"
+                className="mt-1 w-full px-3 py-2.5 rounded-lg border border-slate-300 text-center font-mono text-lg tracking-widest"
+              />
+            </label>
+
+            <button
+              type="submit"
+              disabled={busy || expirySeconds === 0}
+              className="w-full py-2.5 rounded-lg bg-[#E87555] hover:bg-[#D35F3F] text-white text-sm font-semibold disabled:opacity-60 cursor-pointer"
+            >
+              {busy ? "Verifying Code..." : "Verify Code & Continue"}
+            </button>
+
+            <div className="flex items-center justify-between text-xs pt-1">
               <button
-                type="submit"
-                disabled={resetBusy}
-                className="px-4 py-2 rounded-lg bg-[#E87555] hover:bg-[#D35F3F] text-white text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                type="button"
+                onClick={() => setStep("email")}
+                className="text-slate-500 hover:text-[#172B45] cursor-pointer"
               >
-                {resetBusy ? "Updating Password..." : "Set New Password"}
+                Change Email
               </button>
-            </form>
-          </>
+              <button
+                type="button"
+                disabled={resendCooldown > 0 || busy}
+                onClick={() => requestReset(email.trim())}
+                className="inline-flex items-center gap-1 font-semibold text-[#174A80] disabled:text-slate-400 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Resend Code"}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {step === "password" && (
+          <form onSubmit={handleUpdatePassword} className="space-y-4">
+            <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-xs text-[#174A80] flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>Identity verified for <strong>{email || "your account"}</strong>. Choose a strong new password.</span>
+            </div>
+
+            <label className="block text-xs font-semibold text-[#172B45]">
+              New Password (minimum 6 characters)
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Enter new password"
+                className="mt-1 w-full px-3 py-2.5 rounded-lg border border-slate-300 text-sm"
+              />
+            </label>
+
+            <label className="block text-xs font-semibold text-[#172B45]">
+              Confirm New Password
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter new password"
+                className="mt-1 w-full px-3 py-2.5 rounded-lg border border-slate-300 text-sm"
+              />
+            </label>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full py-2.5 rounded-lg bg-[#E87555] hover:bg-[#D35F3F] text-white text-sm font-semibold disabled:opacity-60 cursor-pointer"
+            >
+              {busy ? "Updating Password..." : "Update Password"}
+            </button>
+          </form>
+        )}
+
+        {step === "done" && (
+          <div className="space-y-4 text-center py-2">
+            <p className="text-sm text-slate-600">
+              Your VVITU EventHub password has been reset. You can now sign in immediately with your new password.
+            </p>
+            <Link
+              to="/login"
+              className="w-full inline-flex items-center justify-center py-2.5 rounded-lg bg-[#174A80] hover:bg-[#172B45] text-white text-sm font-semibold transition-colors"
+            >
+              Continue to Sign In
+            </Link>
+          </div>
         )}
       </div>
     </AuthCampusShell>

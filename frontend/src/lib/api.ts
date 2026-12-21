@@ -103,14 +103,27 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  // Request a 30-minute password reset token via email or non-SMTP fallback.
+  // Request a 6-digit OTP verification code and reset link via email or non-SMTP preview.
   forgotPassword: (email: string) =>
-    request<{ message: string; email_sent?: boolean; dev_reset_token?: string }>("/api/auth/forgot-password", {
+    request<{
+      message: string;
+      email_sent?: boolean;
+      delivery_mode?: string;
+      expires_in_minutes?: number;
+      dev_reset_code?: string;
+      dev_reset_token?: string;
+    }>("/api/auth/forgot-password", {
       method: "POST",
       body: JSON.stringify({ email }),
     }),
-  // Complete password reset using a valid token and new password.
-  resetPassword: (payload: { token: string; new_password: string }) =>
+  // Verify the 6-digit OTP code or email link token before updating the password.
+  verifyResetCode: (payload: { email?: string; code?: string; token?: string }) =>
+    request<{ valid: boolean; message: string }>("/api/auth/verify-reset-code", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  // Complete password reset using verified OTP code or link token and a new password.
+  resetPassword: (payload: { token?: string; email?: string; code?: string; new_password: string }) =>
     request<{ message: string }>("/api/auth/reset-password", {
       method: "POST",
       body: JSON.stringify(payload),
