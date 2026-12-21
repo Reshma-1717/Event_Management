@@ -3,6 +3,7 @@ import math
 from flask import Blueprint, jsonify, request
 from pymongo import ASCENDING, DESCENDING
 
+from ..cache import invalidate_db_cache
 from ..extensions import get_db
 from ..models import (
     COL_APPROVALS,
@@ -101,6 +102,7 @@ def decide_approval(event_id: int):
 
     db[COL_EVENTS].update_one({"id": ev["id"]}, {"$set": {"status": new_status, "updated_at": utcnow()}})
     ev["status"] = new_status
+    invalidate_db_cache(db)
 
     notify_user(ev["created_by_id"], f"Event {decision.title()}: {ev['title']}", msg, category="approval", link="/organizer")
     record_audit(user["id"], f"EVENT_{decision.upper()}", "event", ev["id"], remarks or decision)
@@ -138,6 +140,7 @@ def assign_student_organizer():
             }
         )
 
+    invalidate_db_cache(db)
     notify_user(
         target_user["id"],
         f"Organizer Assignment: {ev['title']}",
@@ -346,5 +349,6 @@ def update_settings():
             upsert=True,
         )
     record_audit(actor["id"], "SETTINGS_UPDATE", "platform", "settings", f"Updated keys: {', '.join(data.keys())}")
+    invalidate_db_cache(db)
     rows = list(db[COL_SETTINGS].find().sort("key", ASCENDING))
     return jsonify({r["key"]: r["value"] for r in rows})

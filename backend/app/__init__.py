@@ -1,5 +1,6 @@
 import os
 import sys
+import threading
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -108,6 +109,19 @@ def create_app(test_config: dict | None = None) -> Flask:
         ensure_indexes(mdb)
         if not app.config.get("TESTING"):
             ensure_schema_and_sync(mdb)
+
+    # Pre-warm MongoDB read caches asynchronously in production so first tab clicks respond in milliseconds.
+    if not app.config.get("TESTING"):
+        # Warm public overview, departments, categories, and event catalog routes in a daemon thread.
+        def _warm_cache():
+            try:
+                tc = app.test_client()
+                for path in ("/api/public/overview", "/api/departments", "/api/categories", "/api/events?per_page=50&sort=date_asc", "/api/gallery"):
+                    tc.get(path)
+            except Exception:
+                pass
+
+        threading.Thread(target=_warm_cache, daemon=True).start()
 
     return app
 

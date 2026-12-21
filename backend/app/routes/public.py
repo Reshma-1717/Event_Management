@@ -1,5 +1,6 @@
 from flask import Blueprint, current_app, jsonify, request
 
+from ..cache import cache_get, cache_set
 from ..extensions import get_db
 from ..models import (
     COL_DEPARTMENTS,
@@ -310,6 +311,12 @@ def health():
 @public_bp.get("/public/overview")
 def public_overview():
     db = get_db()
+    cached = cache_get(db, "public_overview")
+    if cached is not None:
+        resp = jsonify(cached)
+        resp.headers["Cache-Control"] = "public, max-age=30"
+        return resp
+
     total_events = db[COL_EVENTS].count_documents({"status": {"$ne": "draft"}})
     open_events = db[COL_EVENTS].count_documents({"status": {"$in": ["published", "registration_open"]}})
     departments_count = db[COL_DEPARTMENTS].count_documents({"is_active": True})
@@ -318,25 +325,27 @@ def public_overview():
     registrations_count = db[COL_REGISTRATIONS].count_documents({"status": "confirmed"})
     settings = {r["key"]: r["value"] for r in db[COL_SETTINGS].find()}
 
-    return jsonify(
-        {
-            "stats": {
-                "total_events": total_events,
-                "open_events": open_events,
-                "departments": departments_count,
-                "students": students_count,
-                "registrations": registrations_count,
-                "clubs": len(CLUBS_AND_CHAPTERS),
-                "sac_councils": len(SAC_COUNCILS),
-                "achievements": len(VVITU_ACHIEVEMENTS),
-            },
-            "clubs": CLUBS_AND_CHAPTERS,
-            "sac_councils": SAC_COUNCILS,
-            "achievements": VVITU_ACHIEVEMENTS,
-            "about": VVITU_ABOUT,
-            "settings": settings,
-        }
-    )
+    payload = {
+        "stats": {
+            "total_events": total_events,
+            "open_events": open_events,
+            "departments": departments_count,
+            "students": students_count,
+            "registrations": registrations_count,
+            "clubs": len(CLUBS_AND_CHAPTERS),
+            "sac_councils": len(SAC_COUNCILS),
+            "achievements": len(VVITU_ACHIEVEMENTS),
+        },
+        "clubs": CLUBS_AND_CHAPTERS,
+        "sac_councils": SAC_COUNCILS,
+        "achievements": VVITU_ACHIEVEMENTS,
+        "about": VVITU_ABOUT,
+        "settings": settings,
+    }
+    cache_set(db, "public_overview", payload, ttl_seconds=45.0)
+    resp = jsonify(payload)
+    resp.headers["Cache-Control"] = "public, max-age=30"
+    return resp
 
 
 # Record a public campus inquiry message into the platform audit trail.

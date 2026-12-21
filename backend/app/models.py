@@ -4,6 +4,7 @@ from typing import Any, Optional
 from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.database import Database
 
+from .cache import cache_get, cache_set
 from .extensions import get_db
 
 COL_ROLES = "roles"
@@ -280,9 +281,13 @@ def serialize_approval(
 def build_event_lookups(mdb: Optional[Database] = None) -> dict[str, Any]:
     """Preload lookup maps for fast event list serialization."""
     db = mdb if mdb is not None else get_db()
+    cached = cache_get(db, "event_lookups")
+    if cached is not None:
+        return cached
+
     cat_map = id_map(COL_CATEGORIES, db)
     dept_map = id_map(COL_DEPARTMENTS, db)
-    user_map = id_map(COL_USERS, db)
+    user_map = {doc["id"]: doc for doc in db[COL_USERS].find({}, {"id": 1, "full_name": 1, "email": 1})}
 
     org_by_event: dict[int, list[dict]] = {}
     for o in db[COL_EVENT_ORGANIZERS].find().sort("id", ASCENDING):
@@ -297,7 +302,7 @@ def build_event_lookups(mdb: Optional[Database] = None) -> dict[str, Any]:
         eid = r["event_id"]
         seats_by_event[eid] = seats_by_event.get(eid, 0) + (r.get("participant_count") or 1)
 
-    return {
+    result = {
         "cat_map": cat_map,
         "dept_map": dept_map,
         "user_map": user_map,
@@ -305,6 +310,7 @@ def build_event_lookups(mdb: Optional[Database] = None) -> dict[str, Any]:
         "fac_by_event": fac_by_event,
         "seats_by_event": seats_by_event,
     }
+    return cache_set(db, "event_lookups", result, ttl_seconds=45.0)
 
 
 # Format an event document with computed remaining seats, coordinators, and optional gallery/approvals.

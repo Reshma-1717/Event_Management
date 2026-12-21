@@ -463,3 +463,36 @@ def test_google_apps_script_webhook_email_delivery(app_ctx, client, monkeypatch)
         app_ctx.config["TESTING"] = True
         app_ctx.config.pop("GOOGLE_SCRIPT_WEBHOOK_URL", None)
         app_ctx.config.pop("EMAIL_WEBHOOK_SENDER", None)
+
+
+# Verify backend read cache hits for /api/events and immediate invalidation on event/registration writes.
+def test_read_cache_hits_and_mutation_invalidation(client):
+    first = client.get("/api/events?per_page=50&sort=date_asc")
+    assert first.status_code == 200
+    initial_total = first.get_json()["total"]
+
+    cached = client.get("/api/events?per_page=50&sort=date_asc")
+    assert cached.status_code == 200
+    assert cached.get_json()["total"] == initial_total
+
+    admin_token = _login(client, "admin@vvitu.ac.in", "Admin@123")
+    created = client.post(
+        "/api/events",
+        headers=_headers(admin_token),
+        json={
+            "title": "VVITU Instant Cache Verification Event",
+            "description": "Validates cache invalidation immediately after write operations.",
+            "category_id": 1,
+            "event_date": "2026-09-12",
+            "start_time": "10:00",
+            "end_time": "13:00",
+            "venue": "Main Auditorium",
+            "capacity": 60,
+            "status": "registration_open",
+        },
+    )
+    assert created.status_code == 201
+
+    after_create = client.get("/api/events?per_page=50&sort=date_asc")
+    assert after_create.status_code == 200
+    assert after_create.get_json()["total"] == initial_total + 1

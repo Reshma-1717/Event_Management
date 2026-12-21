@@ -1,6 +1,7 @@
 from flask import Blueprint, current_app, jsonify, request
 from pymongo import DESCENDING
 
+from ..cache import cache_get, cache_set, invalidate_db_cache
 from ..extensions import get_db
 from ..models import (
     COL_DEPARTMENTS,
@@ -28,6 +29,12 @@ def list_gallery():
     db = get_db()
     event_id = request.args.get("event_id", type=int)
     department_id = request.args.get("department_id", type=int)
+    cache_key = f"gallery:{event_id}:{department_id}"
+    cached = cache_get(db, cache_key)
+    if cached is not None:
+        resp = jsonify(cached)
+        resp.headers["Cache-Control"] = "public, max-age=30"
+        return resp
 
     filt: dict = {}
     if event_id:
@@ -45,7 +52,11 @@ def list_gallery():
     items = list(db[COL_GALLERIES].find(filt).sort("created_at", DESCENDING))
     ev_map = id_map(COL_EVENTS, db)
     dept_map = id_map(COL_DEPARTMENTS, db)
-    return jsonify([serialize_gallery(g, ev_map, dept_map, db) for g in items])
+    payload = [serialize_gallery(g, ev_map, dept_map, db) for g in items]
+    cache_set(db, cache_key, payload, ttl_seconds=45.0)
+    resp = jsonify(payload)
+    resp.headers["Cache-Control"] = "public, max-age=30"
+    return resp
 
 
 # Validate and attach a new highlight photo to an event gallery.
@@ -83,6 +94,7 @@ def upload_gallery_item(event_id: int):
         "created_at": utcnow(),
     }
     db[COL_GALLERIES].insert_one(item)
+    invalidate_db_cache(db)
     record_audit(user["id"], "GALLERY_ADD", "event", ev["id"], f"Added photo '{title}'")
     return jsonify(serialize_gallery(item, mdb=db)), 201
 
@@ -97,5 +109,6 @@ def delete_gallery_item(item_id: int):
     if not item:
         return jsonify({"error": "Gallery item not found."}), 404
     db[COL_GALLERIES].delete_one({"id": item_id})
+    invalidate_db_cache(db)
     record_audit(user["id"], "GALLERY_DELETE", "gallery", item_id, f"Deleted gallery item {item_id}")
     return "", 204

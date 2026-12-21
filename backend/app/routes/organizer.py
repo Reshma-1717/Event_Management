@@ -4,6 +4,7 @@ import io
 from flask import Blueprint, Response, jsonify, request
 from pymongo import ASCENDING, DESCENDING
 
+from ..cache import invalidate_db_cache
 from ..extensions import get_db
 from ..models import (
     COL_ATTENDANCE,
@@ -190,6 +191,7 @@ def scan_qr_attendance():
         "marked_at": utcnow(),
     }
     db[COL_ATTENDANCE].insert_one(att)
+    invalidate_db_cache(db)
     notify_user(
         reg["user_id"],
         f"Attendance Verified: {ev['title']}",
