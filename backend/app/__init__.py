@@ -70,14 +70,14 @@ def create_app(test_config: dict | None = None) -> Flask:
     # Serve validated uploaded event images from the local uploads directory.
     @app.get("/uploads/<path:filename>")
     def serve_upload(filename: str):
-        return send_from_directory(app.config["UPLOAD_FOLDER"], filename)
+        return send_from_directory(app.config["UPLOAD_FOLDER"], filename, max_age=604800)
 
     dist_dir = Path(__file__).resolve().parents[2] / "frontend" / "dist"
     if dist_dir.exists():
         # Serve the built React single-page application entry HTML at the root URL.
         @app.get("/")
         def serve_spa_root():
-            return send_from_directory(str(dist_dir), "index.html")
+            return send_from_directory(str(dist_dir), "index.html", max_age=0)
 
         # Serve static frontend assets or fall back to index.html for React Router client routes.
         @app.get("/<path:path>")
@@ -86,8 +86,15 @@ def create_app(test_config: dict | None = None) -> Flask:
                 return jsonify({"error": "Endpoint not found."}), 404
             target = dist_dir / path
             if target.exists() and target.is_file():
-                return send_from_directory(str(dist_dir), path)
-            return send_from_directory(str(dist_dir), "index.html")
+                lower = path.lower()
+                if lower.endswith((".js", ".css")):
+                    cache_age = 31536000
+                elif lower.endswith((".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico")):
+                    cache_age = 604800
+                else:
+                    cache_age = 0
+                return send_from_directory(str(dist_dir), path, max_age=cache_age)
+            return send_from_directory(str(dist_dir), "index.html", max_age=0)
 
     # Register CLI command `flask --app backend.app seed` to initialize MongoDB indexes and demo data.
     @app.cli.command("seed")
