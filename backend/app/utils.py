@@ -151,24 +151,59 @@ def notify_user(
     )
 
 
-# Send a transactional email via SMTP when SMTP environment variables are configured.
-def send_email(to_email: str, subject: str, body: str) -> bool:
-    host = os.getenv("SMTP_HOST", "").strip()
+# Check whether an SMTP or Resend email delivery provider is configured in environment variables.
+def is_email_configured() -> bool:
+    if os.getenv("RESEND_API_KEY", "").strip():
+        return True
     user = os.getenv("SMTP_USER", "").strip()
     password = os.getenv("SMTP_PASSWORD", "").strip()
+    return bool(user and password)
+
+
+# Send a transactional email (plain text + optional HTML) via Resend API or SMTP (SSL 465 / STARTTLS 587).
+def send_email(to_email: str, subject: str, body: str, html_body: Optional[str] = None) -> bool:
+    resend_key = os.getenv("RESEND_API_KEY", "").strip()
+    if resend_key:
+        try:
+            sender = os.getenv("EMAIL_FROM", "").strip() or "VVITU EventHub <onboarding@resend.dev>"
+            payload = {"from": sender, "to": [to_email], "subject": subject, "text": body}
+            if html_body:
+                payload["html"] = html_body
+            req = urllib.request.Request(
+                "https://api.resend.com/emails",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                if 200 <= resp.status < 300:
+                    return True
+        except Exception:
+            pass
+
+    user = os.getenv("SMTP_USER", "").strip()
+    password = os.getenv("SMTP_PASSWORD", "").strip()
+    host = os.getenv("SMTP_HOST", "").strip() or ("smtp.gmail.com" if user else "")
     if not host or not user or not password:
         return False
     try:
         port = int(os.getenv("SMTP_PORT", "587"))
         msg = EmailMessage()
         msg["Subject"] = subject
-        msg["From"] = user
+        msg["From"] = os.getenv("EMAIL_FROM", "").strip() or user
         msg["To"] = to_email
         msg.set_content(body)
-        with smtplib.SMTP(host, port, timeout=6) as server:
-            server.starttls()
-            server.login(user, password)
-            server.send_message(msg)
+        if html_body:
+            msg.add_alternative(html_body, subtype="html")
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, timeout=8) as server:
+                server.login(user, password)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(host, port, timeout=8) as server:
+                server.starttls()
+                server.login(user, password)
+                server.send_message(msg)
         return True
     except Exception:
         return False

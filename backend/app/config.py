@@ -29,6 +29,7 @@ class Config:
     MONGO_URI = _default_mongo_uri()
     MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "vvitu_eventhub").strip() or "vvitu_eventhub"
     GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    FRONTEND_URL = os.getenv("FRONTEND_URL", "").strip()
     UPLOAD_FOLDER = str(UPLOAD_DIR)
     MAX_CONTENT_LENGTH = 5 * 1024 * 1024
     CORS_ORIGINS = [
