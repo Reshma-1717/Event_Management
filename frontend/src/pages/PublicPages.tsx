@@ -349,6 +349,8 @@ export function ChaptersPage() {
                   <img
                     src={council.image_url}
                     alt={council.name}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                   <span className="absolute top-3 left-3 px-2.5 py-0.5 rounded-full bg-[#172B45]/90 text-white text-[11px] font-bold">
@@ -394,7 +396,7 @@ export function ChaptersPage() {
               <div key={c.name} className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs flex flex-col">
                 {c.image_url && (
                   <div className="h-36 bg-[#F3F6FA] flex items-center justify-center p-3 border-b border-slate-100">
-                    <img src={c.image_url} alt={c.name} className="max-h-full max-w-full object-contain rounded" />
+                    <img src={c.image_url} alt={c.name} loading="lazy" decoding="async" className="max-h-full max-w-full object-contain rounded" />
                   </div>
                 )}
                 <div className="p-5 space-y-2 flex-1">
@@ -497,7 +499,7 @@ export function ArchivePage() {
           {highlights.map((g) => (
             <div key={g.id} className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
               <div className="h-44 bg-[#F3F6FA] flex items-center justify-center p-3">
-                <img src={g.image_url} alt={g.title} className="max-h-full max-w-full object-contain rounded" />
+                <img src={g.image_url} alt={g.title} loading="lazy" decoding="async" className="max-h-full max-w-full object-contain rounded" />
               </div>
               <div className="p-4 border-t border-slate-100">
                 <div className="text-xs font-bold text-[#E87555]">{g.event_title}</div>
