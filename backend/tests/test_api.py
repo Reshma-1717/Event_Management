@@ -358,3 +358,33 @@ def test_google_oauth_config_and_login(app_ctx, client):
     new_res = client.post("/api/auth/google", json={"credential": "valid-new"})
     assert new_res.status_code == 201
     assert new_res.get_json()["user"]["role"] == "student"
+
+
+# Verify real-time 6-digit OTP forgot-password flow, verification endpoint, and brute-force lockout.
+def test_realtime_otp_forgot_password_and_attempt_limit(client):
+    forgot = client.post("/api/auth/forgot-password", json={"email": "student@vvitu.ac.in"})
+    assert forgot.status_code == 200
+    body = forgot.get_json()
+    otp = body["dev_reset_code"]
+    assert len(otp) == 6 and otp.isdigit()
+
+    bad_verify = client.post("/api/auth/verify-reset-code", json={"email": "student@vvitu.ac.in", "code": "000000"})
+    assert bad_verify.status_code == 400
+
+    good_verify = client.post("/api/auth/verify-reset-code", json={"email": "student@vvitu.ac.in", "code": otp})
+    assert good_verify.status_code == 200
+    assert good_verify.get_json()["valid"] is True
+
+    reset = client.post(
+        "/api/auth/reset-password",
+        json={"email": "student@vvitu.ac.in", "code": otp, "new_password": "OtpResetPass123"},
+    )
+    assert reset.status_code == 200
+    assert _login(client, "student@vvitu.ac.in", "OtpResetPass123")
+
+    forgot2 = client.post("/api/auth/forgot-password", json={"email": "student@vvitu.ac.in"})
+    assert forgot2.status_code == 200
+    for _ in range(5):
+        client.post("/api/auth/verify-reset-code", json={"email": "student@vvitu.ac.in", "code": "111111"})
+    locked = client.post("/api/auth/verify-reset-code", json={"email": "student@vvitu.ac.in", "code": forgot2.get_json()["dev_reset_code"]})
+    assert locked.status_code == 429

@@ -1,6 +1,7 @@
 import hashlib
 import os
 import secrets
+import urllib.parse
 from datetime import timedelta
 
 from flask import Blueprint, current_app, jsonify, request
@@ -30,6 +31,69 @@ from ..utils import (
 )
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/api/auth")
+MAX_RESET_ATTEMPTS = 5
+
+
+# Compute SHA-256 hex digest for reset tokens and OTP verification codes.
+def _hash_secret(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+# Resolve the public frontend origin used to build clickable password reset email links.
+def _reset_link_base() -> str:
+    configured = (current_app.config.get("FRONTEND_URL") or os.getenv("FRONTEND_URL", "")).strip().rstrip("/")
+    if configured:
+        return configured
+    try:
+        return (request.url_root or "").rstrip("/")
+    except RuntimeError:
+        return ""
+
+
+# Look up and validate a password reset user by URL token or (email + 6-digit OTP code).
+def _validate_reset_request(db, email: str, code_or_token: str) -> tuple[dict | None, tuple | None]:
+    candidate = (code_or_token or "").strip()
+    if not candidate:
+        return None, (jsonify({"error": "Verification code or reset token is required."}), 400)
+
+    digest = _hash_secret(candidate)
+    clean_email = (email or "").strip().lower()
+    user = db[COL_USERS].find_one({"reset_token_hash": digest})
+    if not user and clean_email:
+        by_email = db[COL_USERS].find_one({"email": clean_email})
+        if by_email:
+            attempts = int(by_email.get("reset_attempts") or 0)
+            if attempts >= MAX_RESET_ATTEMPTS:
+                return None, (jsonify({"error": "Too many invalid verification attempts. Please request a new code."}), 429)
+            expires = to_utc(by_email.get("reset_token_expires"))
+            if not expires or expires < utcnow():
+                return None, (jsonify({"error": "Reset code has expired. Please request a new one."}), 400)
+            if by_email.get("reset_code_hash") == digest or by_email.get("reset_token_hash") == digest:
+                user = by_email
+            else:
+                new_attempts = attempts + 1
+                update_fields: dict = {"reset_attempts": new_attempts}
+                if new_attempts >= MAX_RESET_ATTEMPTS:
+                    update_fields["reset_token_hash"] = None
+                    update_fields["reset_code_hash"] = None
+                    update_fields["reset_token_expires"] = None
+                db[COL_USERS].update_one({"id": by_email["id"]}, {"$set": update_fields})
+                remaining = MAX_RESET_ATTEMPTS - new_attempts
+                msg = (
+                    f"Invalid verification code. {remaining} attempt(s) remaining."
+                    if remaining > 0
+                    else "Too many invalid attempts. Please request a new verification code."
+                )
+                return None, (jsonify({"error": msg}), 400)
+
+    if not user or not user.get("reset_token_expires"):
+        return None, (jsonify({"error": "Invalid or expired reset code."}), 400)
+
+    expires = to_utc(user["reset_token_expires"])
+    if expires < utcnow():
+        return None, (jsonify({"error": "Reset code has expired. Please request a new one."}), 400)
+
+    return user, None
 
 
 # Register a new Student or Student Organizer account with hashed password and validation.
@@ -214,7 +278,7 @@ def login():
     return jsonify({"access_token": token, "user": serialize_user(user, mdb=db)})
 
 
-# Generate a 30-minute SHA-256 password reset token, send reset email if SMTP is configured, and notify user.
+# Generate a 15-minute 6-digit OTP + reset link, email via SMTP/Resend when configured, and rate-limit requests.
 @auth_bp.post("/forgot-password")
 def forgot_password():
     limited = check_rate_limit(f"forgot:{request.remote_addr}", max_calls=10, window_seconds=60)
@@ -230,59 +294,100 @@ def forgot_password():
     user = db[COL_USERS].find_one({"email": email})
     email_sent = False
     response: dict = {
-        "message": "If an account exists for that email, a password reset token has been generated.",
+        "message": "If an account exists for that email, a 6-digit verification code and reset link have been sent.",
         "email_sent": False,
+        "delivery_mode": "preview",
+        "expires_in_minutes": 15,
     }
     if user:
+        raw_code = f"{secrets.randbelow(900000) + 100000}"
         raw_token = secrets.token_urlsafe(24)
-        token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-        expires = utcnow() + timedelta(minutes=30)
+        expires = utcnow() + timedelta(minutes=15)
         db[COL_USERS].update_one(
             {"id": user["id"]},
-            {"$set": {"reset_token_hash": token_hash, "reset_token_expires": expires}},
+            {
+                "$set": {
+                    "reset_code_hash": _hash_secret(raw_code),
+                    "reset_token_hash": _hash_secret(raw_token),
+                    "reset_token_expires": expires,
+                    "reset_attempts": 0,
+                }
+            },
         )
+        base = _reset_link_base()
+        reset_link = f"{base}/forgot-password?{urllib.parse.urlencode({'email': email, 'token': raw_token})}"
         email_body = (
             f"Hello {user['full_name']},\n\n"
-            f"Use this VVITU EventHub password reset token within 30 minutes:\n{raw_token}\n\n"
-            "If you did not request a password reset, you can ignore this email."
+            f"Your VVITU EventHub 6-digit password reset code is: {raw_code}\n\n"
+            f"Or click this link to reset your password directly (expires in 15 minutes):\n{reset_link}\n\n"
+            "If you did not request a password reset, you can safely ignore this email."
         )
-        email_sent = send_email(email, "VVITU EventHub Password Reset Token", email_body)
+        html_body = f"""
+        <div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
+          <h2 style="color:#172B45;margin:0 0 8px;">VVITU EventHub Password Reset</h2>
+          <p style="color:#475569;font-size:14px;">Hello {user['full_name']}, use the verification code below within <strong>15 minutes</strong> to reset your password:</p>
+          <div style="background:#F3F6FA;border-radius:10px;padding:16px;text-align:center;margin:18px 0;">
+            <span style="font-size:28px;font-weight:800;letter-spacing:6px;color:#174A80;">{raw_code}</span>
+          </div>
+          <p style="text-align:center;margin:18px 0;">
+            <a href="{reset_link}" style="display:inline-block;background:#E87555;color:#FFFFFF;text-decoration:none;font-weight:700;padding:12px 24px;border-radius:8px;">Reset Password Now</a>
+          </p>
+          <p style="color:#64748b;font-size:12px;">If you didn't request this, ignore this email.</p>
+        </div>
+        """
+        email_sent = send_email(email, "VVITU EventHub Password Reset Code", email_body, html_body)
         notify_user(
             user["id"],
             "Password Reset Requested",
-            "Use your reset token within 30 minutes to set a new password.",
+            "A 6-digit verification code valid for 15 minutes was issued for your account.",
             category="security",
             link="/forgot-password",
         )
-        record_audit(user["id"], "PASSWORD_RESET_REQUEST", "user", user["id"], f"Generated reset token (email_sent={email_sent})")
+        record_audit(user["id"], "PASSWORD_RESET_REQUEST", "user", user["id"], f"Generated OTP/reset token (email_sent={email_sent})")
         response["email_sent"] = email_sent
         if email_sent:
-            response["message"] = f"Password reset token sent to {email}. Enter it below to set your new password."
+            response["delivery_mode"] = "email"
+            response["message"] = f"We sent a 6-digit verification code and reset link to {email}."
         if not email_sent or current_app.config.get("TESTING"):
+            response["dev_reset_code"] = raw_code
             response["dev_reset_token"] = raw_token
 
     return jsonify(response)
 
 
-# Validate the password reset token, check expiration, and update the user's password hash.
+# Verify the 6-digit OTP code or email reset token before advancing to the new-password step.
+@auth_bp.post("/verify-reset-code")
+def verify_reset_code():
+    limited = check_rate_limit(f"verify_reset:{request.remote_addr}", max_calls=20, window_seconds=60)
+    if limited:
+        return limited
+
+    db = get_db()
+    data = request.get_json(silent=True) or {}
+    email = data.get("email") or ""
+    code_or_token = data.get("code") or data.get("token") or ""
+    _, err_resp = _validate_reset_request(db, email, code_or_token)
+    if err_resp:
+        return err_resp
+
+    return jsonify({"valid": True, "message": "Verification code confirmed. Enter your new password."})
+
+
+# Validate the OTP code or URL token, enforce password rules, and update the user's password hash.
 @auth_bp.post("/reset-password")
 def reset_password():
     db = get_db()
     data = request.get_json(silent=True) or {}
-    token = (data.get("token") or "").strip()
+    email = data.get("email") or ""
+    code_or_token = data.get("token") or data.get("code") or ""
     new_password = data.get("new_password") or ""
 
-    if not token or len(new_password) < 6:
-        return jsonify({"error": "Valid reset token and a password of at least 6 characters are required."}), 400
+    if not code_or_token.strip() or len(new_password) < 6:
+        return jsonify({"error": "Valid verification code/token and a password of at least 6 characters are required."}), 400
 
-    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-    user = db[COL_USERS].find_one({"reset_token_hash": token_hash})
-    if not user or not user.get("reset_token_expires"):
-        return jsonify({"error": "Invalid or expired reset token."}), 400
-
-    expires = to_utc(user["reset_token_expires"])
-    if expires < utcnow():
-        return jsonify({"error": "Reset token has expired. Please request a new one."}), 400
+    user, err_resp = _validate_reset_request(db, email, code_or_token)
+    if err_resp:
+        return err_resp
 
     db[COL_USERS].update_one(
         {"id": user["id"]},
@@ -290,9 +395,16 @@ def reset_password():
             "$set": {
                 "password_hash": generate_password_hash(new_password),
                 "reset_token_hash": None,
+                "reset_code_hash": None,
                 "reset_token_expires": None,
+                "reset_attempts": 0,
             }
         },
+    )
+    send_email(
+        user["email"],
+        "VVITU EventHub Password Changed",
+        f"Hello {user['full_name']},\n\nYour VVITU EventHub password was updated successfully.",
     )
     notify_user(
         user["id"],
@@ -301,7 +413,7 @@ def reset_password():
         category="security",
         link="/login",
     )
-    record_audit(user["id"], "PASSWORD_RESET_COMPLETE", "user", user["id"], "Password updated via reset token")
+    record_audit(user["id"], "PASSWORD_RESET_COMPLETE", "user", user["id"], "Password updated via verified reset flow")
     return jsonify({"message": "Password reset successful. You can now sign in with your new password."})
 
 
