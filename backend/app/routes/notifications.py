@@ -9,6 +9,7 @@ from ..utils import current_db_user
 notifications_bp = Blueprint("notifications", __name__, url_prefix="/api/notifications")
 
 
+# Fetch the latest 50 notifications and unread count for the authenticated user.
 @notifications_bp.get("")
 @jwt_required()
 def list_notifications():
@@ -24,6 +25,7 @@ def list_notifications():
     return jsonify({"items": [serialize_notification(n) for n in items], "unread_count": unread_count})
 
 
+# Mark a single user notification as read by ID.
 @notifications_bp.patch("/<int:notif_id>/read")
 @jwt_required()
 def mark_read(notif_id: int):
@@ -37,6 +39,7 @@ def mark_read(notif_id: int):
     return jsonify(serialize_notification(notif))
 
 
+# Mark all unread notifications for the logged-in user as read.
 @notifications_bp.post("/read-all")
 @jwt_required()
 def mark_all_read():

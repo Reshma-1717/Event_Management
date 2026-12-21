@@ -1,7 +1,4 @@
-import os
 import secrets
-import smtplib
-from email.message import EmailMessage
 
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required
@@ -27,33 +24,13 @@ from ..utils import (
     generate_qr_base64,
     notify_user,
     record_audit,
+    send_email,
 )
 
 registrations_bp = Blueprint("registrations", __name__, url_prefix="/api")
 
 
-def _send_confirmation_email(to_email: str, subject: str, body: str) -> bool:
-    host = os.getenv("SMTP_HOST", "").strip()
-    user = os.getenv("SMTP_USER", "").strip()
-    password = os.getenv("SMTP_PASSWORD", "").strip()
-    if not host or not user or not password:
-        return False
-    try:
-        port = int(os.getenv("SMTP_PORT", "587"))
-        msg = EmailMessage()
-        msg["Subject"] = subject
-        msg["From"] = user
-        msg["To"] = to_email
-        msg.set_content(body)
-        with smtplib.SMTP(host, port, timeout=5) as server:
-            server.starttls()
-            server.login(user, password)
-            server.send_message(msg)
-        return True
-    except Exception:
-        return False
-
-
+# Register a participant or team for an open event with duplicate, size, and capacity checks.
 @registrations_bp.post("/registrations")
 @jwt_required()
 def register_for_event():
@@ -204,7 +181,7 @@ def register_for_event():
         category="registration",
         link="/my-registrations",
     )
-    email_sent = _send_confirmation_email(
+    email_sent = send_email(
         notify_email,
         f"VVITU EventHub Confirmation: {ev['title']} ({reg['registration_code']})",
         confirm_msg,
@@ -225,6 +202,7 @@ def register_for_event():
     return jsonify(payload), 201
 
 
+# List all event registrations submitted by the currently logged-in user.
 @registrations_bp.get("/registrations/my")
 @jwt_required()
 def my_registrations():
@@ -239,6 +217,7 @@ def my_registrations():
     return jsonify([serialize_registration(r, ev_map, user_map, dept_map, team_map, att_by_reg, db) for r in regs])
 
 
+# Cancel a confirmed registration owned by the current user before attendance or completion.
 @registrations_bp.post("/registrations/<int:reg_id>/cancel")
 @jwt_required()
 def cancel_registration(reg_id: int):
@@ -269,6 +248,7 @@ def cancel_registration(reg_id: int):
     return jsonify(serialize_registration(reg, mdb=db))
 
 
+# Return all teams where the authenticated user is a leader or team member.
 @registrations_bp.get("/teams/my")
 @jwt_required()
 def my_teams():
@@ -288,6 +268,7 @@ def my_teams():
     return jsonify([serialize_team(t, ev_map, user_map, members_by_team, db) for t in teams])
 
 
+# Allow a team leader to add an additional member up to the event team size limit.
 @registrations_bp.post("/teams/<int:team_id>/members")
 @jwt_required()
 def add_team_member(team_id: int):

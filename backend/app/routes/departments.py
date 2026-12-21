@@ -19,6 +19,7 @@ from ..utils import ADMIN_ROLES, current_db_user, record_audit, roles_required
 dept_bp = Blueprint("departments", __name__, url_prefix="/api")
 
 
+# Return active (or all) VVITU academic departments along with their nested branches.
 @dept_bp.get("/departments")
 def list_departments():
     db = get_db()
@@ -31,6 +32,7 @@ def list_departments():
     return jsonify([serialize_department(d, branches_by_dept.get(d["id"], []), db) for d in depts])
 
 
+# Create a new department and optional default branch for VVITU administrators.
 @dept_bp.post("/departments")
 @roles_required(*ADMIN_ROLES)
 def create_department():
@@ -72,6 +74,7 @@ def create_department():
     return jsonify(serialize_department(dept, mdb=db)), 201
 
 
+# Update department metadata, HOD name, chapter, flagship fest, or active status.
 @dept_bp.patch("/departments/<int:dept_id>")
 @roles_required(*ADMIN_ROLES)
 def update_department(dept_id: int):
@@ -99,6 +102,7 @@ def update_department(dept_id: int):
     return jsonify(serialize_department(dept, mdb=db))
 
 
+# Add a new degree branch under an existing VVITU academic department.
 @dept_bp.post("/departments/<int:dept_id>/branches")
 @roles_required(*ADMIN_ROLES)
 def add_branch(dept_id: int):
@@ -127,12 +131,14 @@ def add_branch(dept_id: int):
     return jsonify(serialize_branch(branch)), 201
 
 
+# Return all configured VVITU event categories ordered by ID.
 @dept_bp.get("/categories")
 def list_categories():
     cats = list(get_db()[COL_CATEGORIES].find().sort("id", ASCENDING))
     return jsonify([serialize_category(c) for c in cats])
 
 
+# Return all platform RBAC role definitions ordered by ID.
 @dept_bp.get("/roles")
 def list_roles():
     roles = list(get_db()[COL_ROLES].find().sort("id", ASCENDING))

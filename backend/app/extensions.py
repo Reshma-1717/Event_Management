@@ -12,6 +12,7 @@ jwt = JWTManager()
 cors = CORS()
 
 
+# Initialize MongoDB client connection (or in-memory Render fallback if MONGO_URI is unset) on the Flask app.
 def init_mongo(app) -> Database:
     """Attach the configured MongoDB database handle to Flask extensions."""
     client = app.config.get("MONGO_CLIENT")
@@ -48,6 +49,7 @@ def init_mongo(app) -> Database:
     return mdb
 
 
+# Return the active PyMongo database instance attached to the current Flask application.
 def get_db() -> Database:
     """Return the active MongoDB database instance from the current Flask app."""
     return current_app.extensions["mongo_db"]

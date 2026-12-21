@@ -26,11 +26,13 @@ COL_SETTINGS = "platform_settings"
 COL_COUNTERS = "_counters"
 
 
+# Return the current timezone-aware UTC datetime.
 def utcnow() -> datetime:
     """Return current timezone-aware UTC timestamp."""
     return datetime.now(timezone.utc)
 
 
+# Normalize naive or timezone-aware datetime values into UTC.
 def to_utc(dt: Optional[datetime]) -> Optional[datetime]:
     """Normalize a datetime value to timezone-aware UTC."""
     if dt is None:
@@ -40,6 +42,7 @@ def to_utc(dt: Optional[datetime]) -> Optional[datetime]:
     return dt
 
 
+# Convert a datetime or value into an ISO-8601 formatted string.
 def iso_str(val: Any) -> Optional[str]:
     """Convert a datetime or ISO string to an ISO-8601 string."""
     if val is None:
@@ -49,6 +52,7 @@ def iso_str(val: Any) -> Optional[str]:
     return str(val)
 
 
+# Generate the next auto-increment integer ID for a MongoDB collection using atomic _counters.
 def next_seq(name: str, mdb: Optional[Database] = None) -> int:
     """Atomically increment and return an integer ID sequence for a MongoDB collection."""
     db = mdb if mdb is not None else get_db()
@@ -61,6 +65,7 @@ def next_seq(name: str, mdb: Optional[Database] = None) -> int:
     return int(doc["seq"])
 
 
+# Create unique and query-lookup indexes across all 18 VVITU MongoDB collections.
 def ensure_indexes(mdb: Optional[Database] = None) -> None:
     """Create MongoDB collection indexes for unique keys and query performance."""
     db = mdb if mdb is not None else get_db()
@@ -129,12 +134,14 @@ def ensure_indexes(mdb: Optional[Database] = None) -> None:
     db[COL_SETTINGS].create_index([("key", ASCENDING)], unique=True)
 
 
+# Load all documents from a MongoDB collection keyed by their integer ID.
 def id_map(collection_name: str, mdb: Optional[Database] = None) -> dict[int, dict]:
     """Load a collection into an integer ID lookup dictionary."""
     db = mdb if mdb is not None else get_db()
     return {doc["id"]: doc for doc in db[collection_name].find()}
 
 
+# Format a role document into the public API response shape.
 def serialize_role(doc: dict) -> dict:
     return {
         "id": doc["id"],
@@ -144,6 +151,7 @@ def serialize_role(doc: dict) -> dict:
     }
 
 
+# Format a degree branch document into the public API response shape.
 def serialize_branch(doc: dict) -> dict:
     return {
         "id": doc["id"],
@@ -154,6 +162,7 @@ def serialize_branch(doc: dict) -> dict:
     }
 
 
+# Format a department document along with its nested branch records.
 def serialize_department(doc: dict, branches: Optional[list[dict]] = None, mdb: Optional[Database] = None) -> dict:
     db = mdb if mdb is not None else get_db()
     if branches is None:
@@ -170,6 +179,7 @@ def serialize_department(doc: dict, branches: Optional[list[dict]] = None, mdb: 
     }
 
 
+# Format a user document with resolved role, department, and branch labels (excluding secrets).
 def serialize_user(
     doc: dict,
     role_map: Optional[dict[int, dict]] = None,
@@ -211,10 +221,12 @@ def serialize_user(
     }
 
 
+# Format an event category document into the API response dictionary.
 def serialize_category(doc: dict) -> dict:
     return {"id": doc["id"], "name": doc["name"], "slug": doc["slug"]}
 
 
+# Format an event gallery photo document with its event title and department code.
 def serialize_gallery(
     doc: dict,
     event_map: Optional[dict[int, dict]] = None,
@@ -241,6 +253,7 @@ def serialize_gallery(
     }
 
 
+# Format a faculty approval decision record with reviewer display name.
 def serialize_approval(
     doc: dict,
     user_map: Optional[dict[int, dict]] = None,
@@ -263,6 +276,7 @@ def serialize_approval(
     }
 
 
+# Batch-load categories, departments, users, organizers, and seat bookings for fast event serialization.
 def build_event_lookups(mdb: Optional[Database] = None) -> dict[str, Any]:
     """Preload lookup maps for fast event list serialization."""
     db = mdb if mdb is not None else get_db()
@@ -293,6 +307,7 @@ def build_event_lookups(mdb: Optional[Database] = None) -> dict[str, Any]:
     }
 
 
+# Format an event document with computed remaining seats, coordinators, and optional gallery/approvals.
 def serialize_event(
     doc: dict,
     include_details: bool = False,
@@ -385,6 +400,7 @@ def serialize_event(
     return data
 
 
+# Format a team member document into the API response dictionary.
 def serialize_team_member(doc: dict) -> dict:
     return {
         "id": doc["id"],
@@ -397,6 +413,7 @@ def serialize_team_member(doc: dict) -> dict:
     }
 
 
+# Format a student team document along with event title, leader name, and member list.
 def serialize_team(
     doc: dict,
     event_map: Optional[dict[int, dict]] = None,
@@ -425,6 +442,7 @@ def serialize_team(
     }
 
 
+# Format an event registration document with event info, participant info, team, and attendance status.
 def serialize_registration(
     doc: dict,
     event_map: Optional[dict[int, dict]] = None,
@@ -490,6 +508,7 @@ def serialize_registration(
     }
 
 
+# Format a checked-in attendance record with student and verifier details.
 def serialize_attendance(
     doc: dict,
     reg_map: Optional[dict[int, dict]] = None,
@@ -518,6 +537,7 @@ def serialize_attendance(
     }
 
 
+# Format an in-app notification document into the API response dictionary.
 def serialize_notification(doc: dict) -> dict:
     return {
         "id": doc["id"],
@@ -531,6 +551,7 @@ def serialize_notification(doc: dict) -> dict:
     }
 
 
+# Format an audit log entry with resolved actor name and email.
 def serialize_audit(
     doc: dict,
     user_map: Optional[dict[int, dict]] = None,

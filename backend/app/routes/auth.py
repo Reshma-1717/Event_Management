@@ -1,8 +1,9 @@
 import hashlib
+import os
 import secrets
 from datetime import timedelta
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 from flask_jwt_extended import create_access_token, jwt_required
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -24,11 +25,14 @@ from ..utils import (
     current_db_user,
     notify_user,
     record_audit,
+    send_email,
+    verify_google_id_token,
 )
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/api/auth")
 
 
+# Register a new Student or Student Organizer account with hashed password and validation.
 @auth_bp.post("/register")
 def register():
     limited = check_rate_limit(f"register:{request.remote_addr}", max_calls=15, window_seconds=60)
@@ -71,6 +75,8 @@ def register():
         "full_name": full_name,
         "email": email,
         "password_hash": generate_password_hash(password),
+        "auth_provider": "local",
+        "google_sub": "",
         "role_id": role_obj["id"],
         "department_id": int(dept_id) if dept_id else None,
         "branch_id": int(branch_id) if branch_id else None,
@@ -97,6 +103,93 @@ def register():
     return jsonify({"access_token": token, "user": serialize_user(user, mdb=db)}), 201
 
 
+# Return public Google OAuth Client ID status so frontend can initialize Google Sign-In.
+@auth_bp.get("/google/config")
+def google_config():
+    client_id = (current_app.config.get("GOOGLE_CLIENT_ID") or os.getenv("GOOGLE_CLIENT_ID", "")).strip()
+    return jsonify({"enabled": bool(client_id), "client_id": client_id})
+
+
+# Verify a Google ID token, sign in or auto-create the Student account, and issue a JWT.
+@auth_bp.post("/google")
+def google_login():
+    limited = check_rate_limit(f"google_login:{request.remote_addr}", max_calls=25, window_seconds=60)
+    if limited:
+        return limited
+
+    client_id = (current_app.config.get("GOOGLE_CLIENT_ID") or os.getenv("GOOGLE_CLIENT_ID", "")).strip()
+    if not client_id:
+        return jsonify({"error": "Google Sign-In is not configured on the server yet. Add GOOGLE_CLIENT_ID to environment variables."}), 503
+
+    data = request.get_json(silent=True) or {}
+    credential = (data.get("credential") or "").strip()
+    if not credential:
+        return jsonify({"error": "Google credential token is required."}), 400
+
+    verifier = current_app.config.get("GOOGLE_TOKEN_VERIFIER") or verify_google_id_token
+    try:
+        profile = verifier(credential, client_id)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 401
+
+    db = get_db()
+    email = profile["email"]
+    user = db[COL_USERS].find_one({"email": email})
+    status_code = 200
+
+    if user:
+        if not user.get("is_active", True):
+            return jsonify({"error": "This account has been deactivated by an administrator."}), 403
+        updates = {}
+        if profile.get("sub") and not user.get("google_sub"):
+            updates["google_sub"] = profile["sub"]
+        if not user.get("auth_provider"):
+            updates["auth_provider"] = "google"
+        if updates:
+            db[COL_USERS].update_one({"id": user["id"]}, {"$set": updates})
+            user.update(updates)
+        record_audit(user["id"], "GOOGLE_LOGIN", "user", user["id"], "Signed in via Google OAuth")
+    else:
+        student_role = db[COL_ROLES].find_one({"name": ROLE_STUDENT})
+        if not student_role:
+            return jsonify({"error": "Student role not configured."}), 500
+        user = {
+            "id": next_seq(COL_USERS, db),
+            "full_name": profile["full_name"],
+            "email": email,
+            "password_hash": generate_password_hash(secrets.token_urlsafe(32)),
+            "auth_provider": "google",
+            "google_sub": profile.get("sub", ""),
+            "role_id": student_role["id"],
+            "department_id": None,
+            "branch_id": None,
+            "academic_year": "",
+            "section": "",
+            "student_id": "",
+            "phone": "",
+            "is_active": True,
+            "reset_token_hash": None,
+            "reset_token_expires": None,
+            "created_at": utcnow(),
+        }
+        db[COL_USERS].insert_one(user)
+        notify_user(
+            user["id"],
+            "Welcome to VVITU EventHub",
+            "Signed in with Google. Update your Department, Branch, and Student ID in My Profile.",
+            category="system",
+            link="/profile",
+        )
+        record_audit(user["id"], "GOOGLE_REGISTER", "user", user["id"], "Registered via Google Sign-In")
+        status_code = 201
+
+    role_doc = db[COL_ROLES].find_one({"id": user.get("role_id")})
+    role_name = role_doc["name"] if role_doc else ROLE_STUDENT
+    token = create_access_token(identity=str(user["id"]), additional_claims={"role": role_name})
+    return jsonify({"access_token": token, "user": serialize_user(user, mdb=db)}), status_code
+
+
+# Authenticate a registered user with email and password and return a signed JWT token.
 @auth_bp.post("/login")
 def login():
     limited = check_rate_limit(f"login:{request.remote_addr}", max_calls=25, window_seconds=60)
@@ -121,6 +214,7 @@ def login():
     return jsonify({"access_token": token, "user": serialize_user(user, mdb=db)})
 
 
+# Generate a 30-minute SHA-256 password reset token, send reset email if SMTP is configured, and notify user.
 @auth_bp.post("/forgot-password")
 def forgot_password():
     limited = check_rate_limit(f"forgot:{request.remote_addr}", max_calls=10, window_seconds=60)
@@ -130,10 +224,14 @@ def forgot_password():
     db = get_db()
     data = request.get_json(silent=True) or {}
     email = (data.get("email") or "").strip().lower()
-    user = db[COL_USERS].find_one({"email": email})
+    if "@" not in email or "." not in email.split("@")[-1]:
+        return jsonify({"error": "Please enter a valid registered email address."}), 400
 
-    response = {
-        "message": "If an account exists for that email, a password reset token has been generated."
+    user = db[COL_USERS].find_one({"email": email})
+    email_sent = False
+    response: dict = {
+        "message": "If an account exists for that email, a password reset token has been generated.",
+        "email_sent": False,
     }
     if user:
         raw_token = secrets.token_urlsafe(24)
@@ -143,6 +241,12 @@ def forgot_password():
             {"id": user["id"]},
             {"$set": {"reset_token_hash": token_hash, "reset_token_expires": expires}},
         )
+        email_body = (
+            f"Hello {user['full_name']},\n\n"
+            f"Use this VVITU EventHub password reset token within 30 minutes:\n{raw_token}\n\n"
+            "If you did not request a password reset, you can ignore this email."
+        )
+        email_sent = send_email(email, "VVITU EventHub Password Reset Token", email_body)
         notify_user(
             user["id"],
             "Password Reset Requested",
@@ -150,12 +254,17 @@ def forgot_password():
             category="security",
             link="/forgot-password",
         )
-        record_audit(user["id"], "PASSWORD_RESET_REQUEST", "user", user["id"], "Generated password reset token")
-        response["dev_reset_token"] = raw_token
+        record_audit(user["id"], "PASSWORD_RESET_REQUEST", "user", user["id"], f"Generated reset token (email_sent={email_sent})")
+        response["email_sent"] = email_sent
+        if email_sent:
+            response["message"] = f"Password reset token sent to {email}. Enter it below to set your new password."
+        if not email_sent or current_app.config.get("TESTING"):
+            response["dev_reset_token"] = raw_token
 
     return jsonify(response)
 
 
+# Validate the password reset token, check expiration, and update the user's password hash.
 @auth_bp.post("/reset-password")
 def reset_password():
     db = get_db()
@@ -185,10 +294,18 @@ def reset_password():
             }
         },
     )
+    notify_user(
+        user["id"],
+        "Password Changed Successfully",
+        "Your VVITU EventHub account password has been updated.",
+        category="security",
+        link="/login",
+    )
     record_audit(user["id"], "PASSWORD_RESET_COMPLETE", "user", user["id"], "Password updated via reset token")
-    return jsonify({"message": "Password reset successful. You can now sign in."})
+    return jsonify({"message": "Password reset successful. You can now sign in with your new password."})
 
 
+# Return the authenticated user's full profile dictionary.
 @auth_bp.get("/me")
 @jwt_required()
 def get_me():
@@ -198,6 +315,7 @@ def get_me():
     return jsonify(serialize_user(user))
 
 
+# Update editable student/coordinator profile fields for the logged-in user.
 @auth_bp.patch("/me")
 @jwt_required()
 def update_me():
@@ -235,6 +353,7 @@ def update_me():
     return jsonify(serialize_user(user, mdb=db))
 
 
+# Record logout audit activity for the authenticated user session.
 @auth_bp.post("/logout")
 @jwt_required()
 def logout():

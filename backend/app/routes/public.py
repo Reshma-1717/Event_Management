@@ -293,6 +293,7 @@ VVITU_ABOUT = {
 }
 
 
+# Return service health and active MongoDB storage status for monitoring.
 @public_bp.get("/health")
 def health():
     return jsonify(
@@ -305,6 +306,7 @@ def health():
     )
 
 
+# Return live campus metrics, clubs, 21 SAC councils, VVITU achievements, about info, and settings.
 @public_bp.get("/public/overview")
 def public_overview():
     db = get_db()
@@ -337,6 +339,7 @@ def public_overview():
     )
 
 
+# Record a public campus inquiry message into the platform audit trail.
 @public_bp.post("/contact")
 def submit_contact():
     data = request.get_json(silent=True) or {}
