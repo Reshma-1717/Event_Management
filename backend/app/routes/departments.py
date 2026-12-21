@@ -1,6 +1,7 @@
 from flask import Blueprint, jsonify, request
 from pymongo import ASCENDING
 
+from ..cache import cache_get, cache_set, invalidate_db_cache
 from ..extensions import get_db
 from ..models import (
     COL_BRANCHES,
@@ -24,12 +25,25 @@ dept_bp = Blueprint("departments", __name__, url_prefix="/api")
 def list_departments():
     db = get_db()
     include_inactive = request.args.get("include_inactive", "false").lower() == "true"
+    cache_key = f"departments:{include_inactive}"
+    cached = cache_get(db, cache_key)
+    if cached is not None:
+        resp = jsonify(cached)
+        if not include_inactive:
+            resp.headers["Cache-Control"] = "public, max-age=60"
+        return resp
+
     filt = {} if include_inactive else {"is_active": True}
     depts = list(db[COL_DEPARTMENTS].find(filt).sort("code", ASCENDING))
     branches_by_dept: dict[int, list[dict]] = {}
     for br in db[COL_BRANCHES].find().sort("id", ASCENDING):
         branches_by_dept.setdefault(br["department_id"], []).append(br)
-    return jsonify([serialize_department(d, branches_by_dept.get(d["id"], []), db) for d in depts])
+    payload = [serialize_department(d, branches_by_dept.get(d["id"], []), db) for d in depts]
+    cache_set(db, cache_key, payload, ttl_seconds=120.0)
+    resp = jsonify(payload)
+    if not include_inactive:
+        resp.headers["Cache-Control"] = "public, max-age=60"
+    return resp
 
 
 # Create a new department and optional default branch for VVITU administrators.
@@ -69,6 +83,7 @@ def create_department():
             }
         )
 
+    invalidate_db_cache(db)
     actor = current_db_user()
     record_audit(actor["id"] if actor else None, "DEPARTMENT_CREATE", "department", dept["id"], f"Created {code}")
     return jsonify(serialize_department(dept, mdb=db)), 201
@@ -97,6 +112,7 @@ def update_department(dept_id: int):
         db[COL_DEPARTMENTS].update_one({"id": dept_id}, {"$set": updates})
         dept.update(updates)
 
+    invalidate_db_cache(db)
     actor = current_db_user()
     record_audit(actor["id"] if actor else None, "DEPARTMENT_UPDATE", "department", dept["id"], f"Updated {dept['code']}")
     return jsonify(serialize_department(dept, mdb=db))
@@ -126,6 +142,7 @@ def add_branch(dept_id: int):
         "is_active": True,
     }
     db[COL_BRANCHES].insert_one(branch)
+    invalidate_db_cache(db)
     actor = current_db_user()
     record_audit(actor["id"] if actor else None, "BRANCH_CREATE", "branch", code, f"Added branch to {dept['code']}")
     return jsonify(serialize_branch(branch)), 201
@@ -134,12 +151,28 @@ def add_branch(dept_id: int):
 # Return all configured VVITU event categories ordered by ID.
 @dept_bp.get("/categories")
 def list_categories():
-    cats = list(get_db()[COL_CATEGORIES].find().sort("id", ASCENDING))
-    return jsonify([serialize_category(c) for c in cats])
+    db = get_db()
+    cached = cache_get(db, "categories")
+    if cached is not None:
+        resp = jsonify(cached)
+        resp.headers["Cache-Control"] = "public, max-age=120"
+        return resp
+    cats = list(db[COL_CATEGORIES].find().sort("id", ASCENDING))
+    payload = [serialize_category(c) for c in cats]
+    cache_set(db, "categories", payload, ttl_seconds=120.0)
+    resp = jsonify(payload)
+    resp.headers["Cache-Control"] = "public, max-age=120"
+    return resp
 
 
 # Return all platform RBAC role definitions ordered by ID.
 @dept_bp.get("/roles")
 def list_roles():
-    roles = list(get_db()[COL_ROLES].find().sort("id", ASCENDING))
-    return jsonify([serialize_role(r) for r in roles])
+    db = get_db()
+    cached = cache_get(db, "roles")
+    if cached is not None:
+        return jsonify(cached)
+    roles = list(db[COL_ROLES].find().sort("id", ASCENDING))
+    payload = [serialize_role(r) for r in roles]
+    cache_set(db, "roles", payload, ttl_seconds=120.0)
+    return jsonify(payload)

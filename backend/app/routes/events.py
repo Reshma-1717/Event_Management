@@ -5,6 +5,7 @@ from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
 from pymongo import ASCENDING, DESCENDING
 
+from ..cache import cache_get, cache_set, invalidate_db_cache
 from ..extensions import get_db
 from ..models import (
     COL_CATEGORIES,
@@ -106,8 +107,11 @@ def _notify_faculty_approval(db, event: dict, actor_name: str, message: str) -> 
 @events_bp.get("")
 def list_events():
     db = get_db()
-    user = _optional_user()
-    role_name = user.get("role_name", "guest") if user else "guest"
+    include_all = request.args.get("include_all", "false").lower() == "true"
+    role_name = "guest"
+    if include_all:
+        user = _optional_user()
+        role_name = user.get("role_name", "guest") if user else "guest"
 
     q = (request.args.get("q") or "").strip()
     category_id = request.args.get("category_id", type=int)
@@ -119,16 +123,28 @@ def list_events():
     date_to = (request.args.get("date_to") or "").strip()
     featured = request.args.get("featured")
     archive = request.args.get("archive")
-    include_all = request.args.get("include_all", "false").lower() == "true"
     page = max(1, request.args.get("page", default=1, type=int))
     per_page = min(100, max(1, request.args.get("per_page", default=24, type=int)))
+    sort_mode = request.args.get("sort", "date_asc")
+    allow_all_statuses = bool(include_all and role_name in ORGANIZER_AND_UP_ROLES)
+
+    cache_key = (
+        f"events_list:{q}|{category_id}|{department_id}|{scope}|{participation_type}|"
+        f"{status_filter}|{date_from}|{date_to}|{featured}|{archive}|{allow_all_statuses}|{page}|{per_page}|{sort_mode}"
+    )
+    cached_payload = cache_get(db, cache_key)
+    if cached_payload is not None:
+        resp = jsonify(cached_payload)
+        if not allow_all_statuses:
+            resp.headers["Cache-Control"] = "public, max-age=15"
+        return resp
 
     and_clauses: list[dict] = []
     if status_filter:
         and_clauses.append({"status": status_filter})
     elif archive == "true":
         and_clauses.append({"status": "completed"})
-    elif not (include_all and role_name in ORGANIZER_AND_UP_ROLES):
+    elif not allow_all_statuses:
         and_clauses.append({"status": {"$in": PUBLIC_STATUSES}})
 
     if category_id:
@@ -169,7 +185,6 @@ def list_events():
         )
 
     mongo_filter = {"$and": and_clauses} if and_clauses else {}
-    sort_mode = request.args.get("sort", "date_asc")
     sort_spec = [("created_at", DESCENDING)] if sort_mode == "recent" else [("event_date", ASCENDING), ("id", ASCENDING)]
 
     lookups = build_event_lookups(db)
@@ -191,15 +206,18 @@ def list_events():
         )
         items = [serialize_event(ev, mdb=db, lookups=lookups) for ev in docs]
 
-    return jsonify(
-        {
-            "items": items,
-            "total": total,
-            "page": page,
-            "pages": pages,
-            "per_page": per_page,
-        }
-    )
+    result = {
+        "items": items,
+        "total": total,
+        "page": page,
+        "pages": pages,
+        "per_page": per_page,
+    }
+    cache_set(db, cache_key, result, ttl_seconds=30.0)
+    resp = jsonify(result)
+    if not allow_all_statuses:
+        resp.headers["Cache-Control"] = "public, max-age=15"
+    return resp
 
 
 # Return full details, gallery items, and approval history for a single event.
@@ -315,6 +333,7 @@ def create_event():
     if requested_status == "pending_approval":
         _notify_faculty_approval(db, ev, user["full_name"], "{actor} submitted a new event proposal for review.")
 
+    invalidate_db_cache(db)
     record_audit(user["id"], "EVENT_CREATE", "event", ev["id"], f"Created event '{ev['title']}' ({ev['status']})")
     return jsonify(serialize_event(ev, include_details=True, mdb=db)), 201
 
@@ -383,6 +402,7 @@ def update_event(event_id: int):
                 link=f"/events/{ev['id']}",
             )
 
+    invalidate_db_cache(db)
     record_audit(user["id"], "EVENT_UPDATE", "event", ev["id"], f"Updated event '{ev['title']}'")
     return jsonify(serialize_event(ev, include_details=True, mdb=db))
 
@@ -401,6 +421,7 @@ def submit_for_approval(event_id: int):
 
     db[COL_EVENTS].update_one({"id": event_id}, {"$set": {"status": "pending_approval", "updated_at": utcnow()}})
     ev["status"] = "pending_approval"
+    invalidate_db_cache(db)
     _notify_faculty_approval(db, ev, user["full_name"], "{actor} requested approval to publish '{title}'.")
     record_audit(user["id"], "EVENT_SUBMIT_APPROVAL", "event", ev["id"], "Submitted for faculty approval")
     return jsonify(serialize_event(ev, mdb=db))
@@ -439,5 +460,6 @@ def change_event_status(event_id: int):
                 link=f"/events/{ev['id']}",
             )
 
+    invalidate_db_cache(db)
     record_audit(user["id"], "EVENT_STATUS_CHANGE", "event", ev["id"], f"Status changed to {new_status}")
     return jsonify(serialize_event(ev, mdb=db))

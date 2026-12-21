@@ -4,6 +4,7 @@ from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required
 from pymongo import DESCENDING
 
+from ..cache import invalidate_db_cache
 from ..extensions import get_db
 from ..models import (
     COL_ATTENDANCE,
@@ -186,6 +187,7 @@ def register_for_event():
         f"VVITU EventHub Confirmation: {ev['title']} ({reg['registration_code']})",
         confirm_msg,
     )
+    invalidate_db_cache(db)
     record_audit(
         user["id"],
         "EVENT_REGISTER",
@@ -237,6 +239,7 @@ def cancel_registration(reg_id: int):
 
     db[COL_REGISTRATIONS].update_one({"id": reg_id}, {"$set": {"status": "cancelled"}})
     reg["status"] = "cancelled"
+    invalidate_db_cache(db)
     notify_user(
         user["id"],
         f"Registration Cancelled: {ev['title'] if ev else ''}",
