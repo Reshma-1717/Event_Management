@@ -38,6 +38,7 @@ from ..utils import (
 organizer_bp = Blueprint("organizer", __name__, url_prefix="/api")
 
 
+# Check whether a student organizer, faculty coordinator, or admin is authorized to manage an event.
 def _organizer_owns_event(user: dict, event: dict, db) -> bool:
     role_name = user.get("role_name") or user_role_name(user)
     if role_name in FACULTY_AND_ADMIN_ROLES:
@@ -47,6 +48,7 @@ def _organizer_owns_event(user: dict, event: dict, db) -> bool:
     return db[COL_EVENT_ORGANIZERS].find_one({"event_id": event["id"], "user_id": user["id"]}) is not None
 
 
+# Build a MongoDB filter matching all events assigned to or created by the organizer.
 def _assigned_events_query(user: dict, db) -> dict:
     role_name = user.get("role_name") or user_role_name(user)
     if role_name in ADMIN_ROLES or role_name in FACULTY_AND_ADMIN_ROLES:
@@ -55,6 +57,7 @@ def _assigned_events_query(user: dict, db) -> dict:
     return {"$or": [{"created_by_id": user["id"]}, {"id": {"$in": assigned_ids}}]}
 
 
+# Return events owned by or assigned to the authenticated organizer.
 @organizer_bp.get("/organizer/events")
 @roles_required(*ORGANIZER_AND_UP_ROLES)
 def list_assigned_events():
@@ -66,6 +69,7 @@ def list_assigned_events():
     return jsonify([serialize_event(e, mdb=db, lookups=lookups) for e in events])
 
 
+# Return registered participants and teams for an organizer-managed event.
 @organizer_bp.get("/organizer/events/<int:event_id>/participants")
 @roles_required(*ORGANIZER_AND_UP_ROLES)
 def event_participants(event_id: int):
@@ -99,6 +103,7 @@ def event_participants(event_id: int):
     )
 
 
+# Export event participants and attendance status as a downloadable CSV file.
 @organizer_bp.get("/organizer/events/<int:event_id>/participants/export")
 @roles_required(*ORGANIZER_AND_UP_ROLES)
 def export_participants_csv(event_id: int):
@@ -146,6 +151,7 @@ def export_participants_csv(event_id: int):
     )
 
 
+# Verify a registration confirmation code or QR payload to mark attendance and block duplicates.
 @organizer_bp.post("/attendance/scan")
 @roles_required(*ORGANIZER_AND_UP_ROLES)
 def scan_qr_attendance():
@@ -201,6 +207,7 @@ def scan_qr_attendance():
     ), 201
 
 
+# List all checked-in attendance records for a specific event.
 @organizer_bp.get("/attendance/event/<int:event_id>")
 @roles_required(*ORGANIZER_AND_UP_ROLES)
 def list_event_attendance(event_id: int):
@@ -217,6 +224,7 @@ def list_event_attendance(event_id: int):
     return jsonify([serialize_attendance(a, reg_map, user_map, db) for a in records])
 
 
+# Compute registration counts, attendance counts, and turnout rates across assigned events.
 @organizer_bp.get("/organizer/reports")
 @roles_required(*ORGANIZER_AND_UP_ROLES)
 def organizer_reports():

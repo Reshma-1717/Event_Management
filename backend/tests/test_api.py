@@ -8,6 +8,7 @@ from backend.app.models import COL_EVENTS
 from backend.app.seed import seed_all
 
 
+# Provision an isolated MongoDB/mongomock Flask application context seeded with VVITU data.
 @pytest.fixture()
 def app_ctx(tmp_path):
     upload_dir = tmp_path / "uploads"
@@ -40,21 +41,25 @@ def app_ctx(tmp_path):
         client.close()
 
 
+# Provide a Flask test client backed by the seeded test database.
 @pytest.fixture()
 def client(app_ctx):
     return app_ctx.test_client()
 
 
+# Authenticate a test user and return the bearer JWT access token.
 def _login(client, email: str, password: str) -> str:
     res = client.post("/api/auth/login", json={"email": email, "password": password})
     assert res.status_code == 200, res.get_json()
     return res.get_json()["access_token"]
 
 
+# Build Authorization header dictionary for authenticated test API requests.
 def _headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+# Verify account registration, admin role blocking, login, profile updates, and forgot/reset password flow.
 def test_registration_login_forgot_reset_and_role_protection(client):
     forbidden_reg = client.post(
         "/api/auth/register",
@@ -105,6 +110,7 @@ def test_registration_login_forgot_reset_and_role_protection(client):
     assert _login(client, "kiranmai@vvitu.ac.in", "NewPassword123")
 
 
+# Verify department HOD metadata, zero-fee enforcement, and event search/department filtering.
 def test_filters_zero_fees_and_department_hods(client):
     depts = client.get("/api/departments").get_json()
     assert len(depts) == 10
@@ -122,6 +128,7 @@ def test_filters_zero_fees_and_department_hods(client):
     assert all("2025" not in ev["title"] for ev in all_events)
 
 
+# Verify student organizer event proposal creation and faculty coordinator approval workflow.
 def test_event_creation_approval_and_publication_workflow(client):
     org_token = _login(client, "organizer@vvitu.ac.in", "Organizer@123")
     faculty_token = _login(client, "faculty@vvitu.ac.in", "Faculty@123")
@@ -161,6 +168,7 @@ def test_event_creation_approval_and_publication_workflow(client):
     assert approve_res.get_json()["event"]["status"] == "registration_open"
 
 
+# Verify participant count validation, duplicate checks, capacity enforcement, and team registration.
 def test_registration_requires_participant_count_and_sends_confirmation(client):
     student_token = _login(client, "student@vvitu.ac.in", "Student@123")
     tejaswini_token = _login(client, "tejaswini@vvitu.ac.in", "Student@123")
@@ -236,6 +244,7 @@ def test_registration_requires_participant_count_and_sends_confirmation(client):
     assert team_by_count.get_json()["team_name"] == "Data Pioneers"
 
 
+# Verify attendance check-in scanning, duplicate prevention, CSV export, and public overview stats.
 def test_attendance_notifications_and_achievements(client):
     student_token = _login(client, "student@vvitu.ac.in", "Student@123")
     org_token = _login(client, "organizer@vvitu.ac.in", "Organizer@123")
@@ -266,6 +275,7 @@ def test_attendance_notifications_and_achievements(client):
     assert overview["about"]["founded_year"] == 2007
 
 
+# Verify admin overview analytics, audit logs, platform settings, and event gallery endpoints.
 def test_admin_analytics_audit_settings_and_gallery(client):
     super_token = _login(client, "superadmin@vvitu.ac.in", "SuperAdmin@123")
 
@@ -296,6 +306,7 @@ def test_admin_analytics_audit_settings_and_gallery(client):
     assert len(gallery.get_json()) >= 6
 
 
+# Verify Render cloud startup falls back to in-memory mongomock when MONGO_URI is unset.
 def test_render_fallback_without_mongo_uri(monkeypatch, tmp_path):
     monkeypatch.setenv("RENDER", "true")
     monkeypatch.delenv("MONGO_URI", raising=False)
@@ -313,3 +324,37 @@ def test_render_fallback_without_mongo_uri(monkeypatch, tmp_path):
     assert health["storage"] == "mongomock-memory"
     events = render_client.get("/api/events?per_page=5").get_json()
     assert events["total"] >= 20
+
+
+# Verify Google OAuth config endpoint, server-side token verification, existing login, and new student provisioning.
+def test_google_oauth_config_and_login(app_ctx, client):
+    cfg_off = client.get("/api/auth/google/config").get_json()
+    assert cfg_off["enabled"] is False
+
+    disabled_res = client.post("/api/auth/google", json={"credential": "dummy"})
+    assert disabled_res.status_code == 503
+
+    # Fake Google token verifier simulating valid & invalid tokens without outbound network calls.
+    def fake_verifier(token: str, expected_client_id: str):
+        if token == "valid-existing":
+            return {"email": "student@vvitu.ac.in", "full_name": "Badrinath Goli", "sub": "google-sub-1"}
+        if token == "valid-new":
+            return {"email": "googleuser@vvitu.ac.in", "full_name": "Google Student", "sub": "google-sub-2"}
+        raise ValueError("Invalid Google token.")
+
+    app_ctx.config["GOOGLE_CLIENT_ID"] = "test-google-client-id.apps.googleusercontent.com"
+    app_ctx.config["GOOGLE_TOKEN_VERIFIER"] = fake_verifier
+
+    cfg_on = client.get("/api/auth/google/config").get_json()
+    assert cfg_on["enabled"] is True
+
+    bad_res = client.post("/api/auth/google", json={"credential": "bad-token"})
+    assert bad_res.status_code == 401
+
+    existing_res = client.post("/api/auth/google", json={"credential": "valid-existing"})
+    assert existing_res.status_code == 200
+    assert existing_res.get_json()["user"]["email"] == "student@vvitu.ac.in"
+
+    new_res = client.post("/api/auth/google", json={"credential": "valid-new"})
+    assert new_res.status_code == 201
+    assert new_res.get_json()["user"]["role"] == "student"

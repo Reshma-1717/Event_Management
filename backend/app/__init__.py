@@ -22,6 +22,7 @@ from .seed import ensure_schema_and_sync, seed_all
 load_dotenv()
 
 
+# Create and configure the Flask application, MongoDB connection, JWT handlers, blueprints, and SPA routes.
 def create_app(test_config: dict | None = None) -> Flask:
     app = Flask(__name__)
     app.config.from_object(Config)
@@ -38,14 +39,17 @@ def create_app(test_config: dict | None = None) -> Flask:
         supports_credentials=True,
     )
 
+    # Return JSON 401 when a protected endpoint is called without a JWT token.
     @jwt.unauthorized_loader
     def missing_token(_reason: str):
         return jsonify({"error": "Authentication token is required."}), 401
 
+    # Return JSON 401 when a submitted JWT signature or format is invalid.
     @jwt.invalid_token_loader
     def invalid_token(_reason: str):
         return jsonify({"error": "Invalid authentication token."}), 401
 
+    # Return JSON 401 when an authenticated user's JWT has expired.
     @jwt.expired_token_loader
     def expired_token(_jwt_header, _jwt_payload):
         return jsonify({"error": "Session expired. Please sign in again."}), 401
@@ -63,16 +67,19 @@ def create_app(test_config: dict | None = None) -> Flask:
     ):
         app.register_blueprint(bp)
 
+    # Serve validated uploaded event images from the local uploads directory.
     @app.get("/uploads/<path:filename>")
     def serve_upload(filename: str):
         return send_from_directory(app.config["UPLOAD_FOLDER"], filename)
 
     dist_dir = Path(__file__).resolve().parents[2] / "frontend" / "dist"
     if dist_dir.exists():
+        # Serve the built React single-page application entry HTML at the root URL.
         @app.get("/")
         def serve_spa_root():
             return send_from_directory(str(dist_dir), "index.html")
 
+        # Serve static frontend assets or fall back to index.html for React Router client routes.
         @app.get("/<path:path>")
         def serve_spa_routes(path: str):
             if path.startswith("api/") or path.startswith("uploads/"):
@@ -82,6 +89,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 return send_from_directory(str(dist_dir), path)
             return send_from_directory(str(dist_dir), "index.html")
 
+    # Register CLI command `flask --app backend.app seed` to initialize MongoDB indexes and demo data.
     @app.cli.command("seed")
     def seed_command():
         """Seed VVITU roles, departments, categories, demo accounts, and campus events."""

@@ -62,6 +62,7 @@ DEPT_KEYWORDS = {
 }
 
 
+# Decode optional JWT identity when public endpoints adapt visibility by role.
 def _optional_user():
     try:
         verify_jwt_in_request(optional=True)
@@ -76,6 +77,7 @@ def _optional_user():
         return None
 
 
+# Verify whether the current user owns, created, or has faculty/admin authority over an event.
 def _can_manage_event(user: dict, event: dict, db) -> bool:
     role_name = user.get("role_name") or user_role_name(user)
     if role_name in ADMIN_ROLES or role_name in FACULTY_AND_ADMIN_ROLES:
@@ -85,6 +87,7 @@ def _can_manage_event(user: dict, event: dict, db) -> bool:
     return db[COL_EVENT_ORGANIZERS].find_one({"event_id": event["id"], "user_id": user["id"]}) is not None
 
 
+# Send pending event approval notifications to all Faculty Coordinator accounts.
 def _notify_faculty_approval(db, event: dict, actor_name: str, message: str) -> None:
     fac_role = db[COL_ROLES].find_one({"name": ROLE_FACULTY_COORDINATOR})
     if not fac_role:
@@ -99,6 +102,7 @@ def _notify_faculty_approval(db, event: dict, actor_name: str, message: str) -> 
         )
 
 
+# Query and filter campus events by search term, department, category, scope, date, and sort order.
 @events_bp.get("")
 def list_events():
     db = get_db()
@@ -198,6 +202,7 @@ def list_events():
     )
 
 
+# Return full details, gallery items, and approval history for a single event.
 @events_bp.get("/<int:event_id>")
 def get_event(event_id: int):
     db = get_db()
@@ -207,6 +212,7 @@ def get_event(event_id: int):
     return jsonify(serialize_event(ev, include_details=True, mdb=db))
 
 
+# Create a new event proposal or published event and assign initial organizer/faculty coordinators.
 @events_bp.post("")
 @roles_required(*ORGANIZER_AND_UP_ROLES)
 def create_event():
@@ -313,6 +319,7 @@ def create_event():
     return jsonify(serialize_event(ev, include_details=True, mdb=db)), 201
 
 
+# Update editable fields on an existing event and notify registered participants if schedule changes.
 @events_bp.patch("/<int:event_id>")
 @roles_required(*ORGANIZER_AND_UP_ROLES)
 def update_event(event_id: int):
@@ -380,6 +387,7 @@ def update_event(event_id: int):
     return jsonify(serialize_event(ev, include_details=True, mdb=db))
 
 
+# Transition a draft event to pending_approval and alert Faculty Coordinators.
 @events_bp.post("/<int:event_id>/submit-approval")
 @roles_required(*ORGANIZER_AND_UP_ROLES)
 def submit_for_approval(event_id: int):
@@ -398,6 +406,7 @@ def submit_for_approval(event_id: int):
     return jsonify(serialize_event(ev, mdb=db))
 
 
+# Update an event lifecycle status (published, registration_open, completed, cancelled) with permission checks.
 @events_bp.post("/<int:event_id>/status")
 @roles_required(*ORGANIZER_AND_UP_ROLES)
 def change_event_status(event_id: int):

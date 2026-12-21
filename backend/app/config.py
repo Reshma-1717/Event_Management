@@ -7,6 +7,7 @@ DATA_DIR = BASE_DIR / "backend" / "data"
 UPLOAD_DIR = BASE_DIR / "backend" / "uploads"
 
 
+# Read explicit MongoDB connection string from supported environment variables.
 def _configured_mongo_uri() -> str:
     for key in ("MONGO_URI", "MONGODB_URI", "MONGO_URL", "MONGODB_URL"):
         val = (os.getenv(key) or "").strip()
@@ -15,6 +16,7 @@ def _configured_mongo_uri() -> str:
     return ""
 
 
+# Return configured MongoDB URI or fall back to local MongoDB development instance.
 def _default_mongo_uri() -> str:
     return _configured_mongo_uri() or "mongodb://localhost:27017/vvitu_eventhub"
 
@@ -26,6 +28,7 @@ class Config:
     MONGO_URI_EXPLICIT = bool(_configured_mongo_uri())
     MONGO_URI = _default_mongo_uri()
     MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "vvitu_eventhub").strip() or "vvitu_eventhub"
+    GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
     UPLOAD_FOLDER = str(UPLOAD_DIR)
     MAX_CONTENT_LENGTH = 5 * 1024 * 1024
     CORS_ORIGINS = [

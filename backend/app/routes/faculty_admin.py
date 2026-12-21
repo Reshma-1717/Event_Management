@@ -40,6 +40,7 @@ from ..utils import (
 faculty_admin_bp = Blueprint("faculty_admin", __name__, url_prefix="/api")
 
 
+# List pending event proposals awaiting review along with recent approval decisions.
 @faculty_admin_bp.get("/approvals")
 @roles_required(*FACULTY_AND_ADMIN_ROLES)
 def list_approvals():
@@ -63,6 +64,7 @@ def list_approvals():
     )
 
 
+# Record faculty/admin approval or rejection for an event proposal and notify the organizer.
 @faculty_admin_bp.post("/approvals/<int:event_id>")
 @roles_required(*FACULTY_AND_ADMIN_ROLES)
 def decide_approval(event_id: int):
@@ -105,6 +107,7 @@ def decide_approval(event_id: int):
     return jsonify({"event": serialize_event(ev, include_details=True, mdb=db), "approval": serialize_approval(approval, mdb=db)})
 
 
+# Assign a user as student organizer with a designation for a specific event.
 @faculty_admin_bp.post("/faculty/assign-organizer")
 @roles_required(*FACULTY_AND_ADMIN_ROLES)
 def assign_student_organizer():
@@ -146,6 +149,7 @@ def assign_student_organizer():
     return jsonify(serialize_event(ev, include_details=True, mdb=db))
 
 
+# Aggregate live MongoDB metrics and department-wise event/registration analytics for dashboards.
 @faculty_admin_bp.get("/admin/overview")
 @roles_required(*FACULTY_AND_ADMIN_ROLES)
 def admin_overview():
@@ -211,6 +215,7 @@ def admin_overview():
     )
 
 
+# Return paginated platform users optionally filtered by role name.
 @faculty_admin_bp.get("/admin/users")
 @roles_required(*FACULTY_AND_ADMIN_ROLES)
 def list_users():
@@ -242,6 +247,7 @@ def list_users():
     )
 
 
+# Update a target user's RBAC role while protecting admin-level escalation.
 @faculty_admin_bp.patch("/admin/users/<int:user_id>/role")
 @roles_required(*ADMIN_ROLES)
 def update_user_role(user_id: int):
@@ -270,6 +276,7 @@ def update_user_role(user_id: int):
     return jsonify(serialize_user(target, mdb=db))
 
 
+# Activate or deactivate a user account in the administrative console.
 @faculty_admin_bp.patch("/admin/users/<int:user_id>/status")
 @roles_required(*ADMIN_ROLES)
 def toggle_user_status(user_id: int):
@@ -289,6 +296,7 @@ def toggle_user_status(user_id: int):
     return jsonify(serialize_user(target, mdb=db))
 
 
+# Return paginated chronological audit trail logs for administrators.
 @faculty_admin_bp.get("/admin/audit-logs")
 @roles_required(*ADMIN_ROLES)
 def list_audit_logs():
@@ -315,6 +323,7 @@ def list_audit_logs():
     )
 
 
+# Return all platform configuration key-value settings.
 @faculty_admin_bp.get("/admin/settings")
 @roles_required(*ADMIN_ROLES)
 def get_settings():
@@ -322,6 +331,7 @@ def get_settings():
     return jsonify({r["key"]: r["value"] for r in rows})
 
 
+# Update platform configuration key-value settings (Super Admin only).
 @faculty_admin_bp.patch("/admin/settings")
 @roles_required(ROLE_SUPER_ADMIN)
 def update_settings():

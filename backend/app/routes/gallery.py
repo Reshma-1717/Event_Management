@@ -22,6 +22,7 @@ from ..utils import (
 gallery_bp = Blueprint("gallery", __name__, url_prefix="/api")
 
 
+# List uploaded event highlight photos optionally filtered by event or department.
 @gallery_bp.get("/gallery")
 def list_gallery():
     db = get_db()
@@ -47,6 +48,7 @@ def list_gallery():
     return jsonify([serialize_gallery(g, ev_map, dept_map, db) for g in items])
 
 
+# Validate and attach a new highlight photo to an event gallery.
 @gallery_bp.post("/events/<int:event_id>/gallery")
 @roles_required(*ORGANIZER_AND_UP_ROLES)
 def upload_gallery_item(event_id: int):
@@ -85,6 +87,7 @@ def upload_gallery_item(event_id: int):
     return jsonify(serialize_gallery(item, mdb=db)), 201
 
 
+# Delete a specific gallery photo entry and record an audit log.
 @gallery_bp.delete("/gallery/<int:item_id>")
 @roles_required(*ORGANIZER_AND_UP_ROLES)
 def delete_gallery_item(item_id: int):

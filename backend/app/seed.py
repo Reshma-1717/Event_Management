@@ -35,6 +35,7 @@ from .utils import (
 )
 
 
+# Seed initial VVITU roles, departments, branches, categories, demo accounts, campus events, and settings.
 def seed_all(mdb=None) -> None:
     db = mdb if mdb is not None else get_db()
     ensure_indexes(db)
@@ -966,6 +967,7 @@ def seed_all(mdb=None) -> None:
     )
 
 
+# Ensure MongoDB indexes exist, seed empty databases, and synchronize updated VVITU department and event banners.
 def ensure_schema_and_sync(mdb=None) -> None:
     """Ensure MongoDB indexes exist, seed if empty, and sync VVITU catalog data."""
     db = mdb if mdb is not None else get_db()
