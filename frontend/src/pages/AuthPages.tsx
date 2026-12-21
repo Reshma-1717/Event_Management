@@ -673,12 +673,12 @@ export function ForgotPasswordPage() {
 
             {deliveryMode === "preview" && previewCode && (
               <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
-                <div className="font-bold">SMTP Mail Not Configured Yet (Instant OTP Mode)</div>
+                <div className="font-bold">Google Apps Script Webhook Not Set Yet (Instant OTP Mode)</div>
                 <div>
                   Enter this 6-digit code below: <strong className="font-mono text-sm tracking-widest text-[#172B45]">{previewCode}</strong>
                 </div>
                 <div className="text-[11px] text-amber-800">
-                  Add <code>SMTP_USER</code> + <code>SMTP_PASSWORD</code> (or <code>RESEND_API_KEY</code>) in Render to deliver this directly to Gmail inboxes.
+                  Add <code>GOOGLE_SCRIPT_WEBHOOK_URL</code> in local <code>.env</code> or Render Environment to deliver OTP codes to Gmail inboxes without any API key.
                 </div>
               </div>
             )}
