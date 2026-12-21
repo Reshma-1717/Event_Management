@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BarChart3, CalendarPlus, Download, ImagePlus, QrCode, Users } from "lucide-react";
 import { api } from "../lib/api";
 
+// Render secondary navigation bar shared across Student Organizer workspace pages.
 function OrganizerNav() {
   return (
     <div className="flex flex-wrap gap-2 bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
@@ -18,6 +19,7 @@ function OrganizerNav() {
   );
 }
 
+// Render Organizer Studio summary cards and assigned campus events table.
 export function OrganizerDashboardPage() {
   const { data: events = [] } = useQuery({ queryKey: ["organizer-events"], queryFn: api.organizerEvents });
   const { data: reports = [] } = useQuery({ queryKey: ["organizer-reports"], queryFn: api.organizerReports });
@@ -64,6 +66,7 @@ export function OrganizerDashboardPage() {
   );
 }
 
+// Render the event proposal creation form for organizers and coordinators.
 export function CreateEventPage() {
   const qc = useQueryClient();
   const { data: categories = [] } = useQuery({ queryKey: ["categories"], queryFn: api.listCategories });
@@ -93,6 +96,7 @@ export function CreateEventPage() {
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
+  // Submit a new event proposal to /api/events and reset form status.
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg("");
@@ -239,12 +243,14 @@ export function CreateEventPage() {
   );
 }
 
+// Render assigned events management table with approval submission and lifecycle status controls.
 export function ManageEventsPage() {
   const qc = useQueryClient();
   const { data: events = [] } = useQuery({ queryKey: ["organizer-events"], queryFn: api.organizerEvents });
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
+  // Update an event status (open, closed, completed) via /api/events/:id/status.
   const changeStatus = async (id: number, status: string) => {
     setMsg("");
     setErr("");
@@ -257,6 +263,7 @@ export function ManageEventsPage() {
     }
   };
 
+  // Submit an assigned draft event for Faculty Coordinator approval.
   const requestApproval = async (id: number) => {
     await api.submitApproval(id);
     setMsg("Submitted for Faculty Coordinator approval.");
@@ -306,6 +313,7 @@ export function ManageEventsPage() {
   );
 }
 
+// Render participant roster table and CSV export button for organizer-managed events.
 export function ParticipantsPage() {
   const { data: events = [] } = useQuery({ queryKey: ["organizer-events"], queryFn: api.organizerEvents });
   const [selectedId, setSelectedId] = useState<number>(1);
@@ -362,6 +370,7 @@ export function ParticipantsPage() {
   );
 }
 
+// Render attendance check-in scanner to verify registration codes and view attendance logs.
 export function AttendanceScannerPage() {
   const qc = useQueryClient();
   const { data: events = [] } = useQuery({ queryKey: ["organizer-events"], queryFn: api.organizerEvents });
@@ -376,6 +385,7 @@ export function AttendanceScannerPage() {
     enabled: Boolean(eventId),
   });
 
+  // Verify a submitted registration confirmation ID or QR payload against /api/attendance/scan.
   const handleScan = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg("");
@@ -436,6 +446,7 @@ export function AttendanceScannerPage() {
   );
 }
 
+// Render registration vs attendance turnout reports across assigned events.
 export function OrganizerReportsPage() {
   const { data: reports = [] } = useQuery({ queryKey: ["organizer-reports"], queryFn: api.organizerReports });
   return (
@@ -467,6 +478,7 @@ export function OrganizerReportsPage() {
   );
 }
 
+// Render event highlights gallery upload form and existing uploaded photos manager.
 export function GalleryManagePage() {
   const qc = useQueryClient();
   const { data: events = [] } = useQuery({ queryKey: ["organizer-events"], queryFn: api.organizerEvents });
@@ -477,6 +489,7 @@ export function GalleryManagePage() {
   const [file, setFile] = useState<File | null>(null);
   const [msg, setMsg] = useState("");
 
+  // Upload a validated image file to /api/events/:id/gallery and refresh gallery list.
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!file) return;

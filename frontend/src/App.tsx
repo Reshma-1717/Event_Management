@@ -35,6 +35,7 @@ import type { RoleName } from "./types";
 
 const queryClient = new QueryClient();
 
+// Guard private routes by checking authenticated user state and optional role whitelist.
 function ProtectedRoute({
   children,
   roles,
@@ -70,6 +71,7 @@ const FACULTY_ROLES: RoleName[] = [
 ];
 const ADMIN_ROLES: RoleName[] = ["college_admin", "super_admin"];
 
+// Root React application configuring React Query, AuthProvider, and all public/role routes.
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>

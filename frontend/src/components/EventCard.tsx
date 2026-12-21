@@ -12,6 +12,7 @@ const STATUS_BADGE: Record<string, string> = {
   draft: "bg-slate-100 text-slate-600 border-slate-200",
 };
 
+// Render a campus event summary card with category badge, capacity progress bar, and details link.
 export function EventCard({ event }: { event: EventItem }) {
   const pct = event.capacity ? Math.min(100, Math.round((event.seats_booked / event.capacity) * 100)) : 0;
 

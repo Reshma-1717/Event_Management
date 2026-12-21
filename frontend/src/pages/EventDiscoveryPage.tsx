@@ -5,6 +5,7 @@ import { RotateCcw, Search } from "lucide-react";
 import { EventCard } from "../components/EventCard";
 import { api } from "../lib/api";
 
+// Render the public event discovery catalog with search, department, category, scope, and sort filters.
 export function EventDiscoveryPage() {
   const [searchParams] = useSearchParams();
   const [q, setQ] = useState("");
@@ -30,6 +31,7 @@ export function EventDiscoveryPage() {
       }),
   });
 
+  // Clear all active event discovery filters back to the default upcoming view.
   const resetFilters = () => {
     setQ("");
     setDepartmentId("");

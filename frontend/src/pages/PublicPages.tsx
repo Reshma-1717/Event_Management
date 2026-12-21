@@ -5,6 +5,7 @@ import { Building2, CalendarCheck, ExternalLink, Mail, MapPin, Phone, ShieldChec
 import { EventCard } from "../components/EventCard";
 import { api } from "../lib/api";
 
+// Render VVITU EventHub landing page with campus hero stats, featured events, and upcoming highlights.
 export function HomePage() {
   const { data: overview } = useQuery({ queryKey: ["public-overview"], queryFn: api.publicOverview });
   const { data: featuredData } = useQuery({
@@ -108,6 +109,7 @@ export function HomePage() {
   );
 }
 
+// Render VVITU history, industry CoE labs, governance highlights, and verified university achievements.
 export function AboutPage() {
   const { data: overview } = useQuery({ queryKey: ["public-overview"], queryFn: api.publicOverview });
   const about = (overview?.about || {}) as Record<string, string | number>;
@@ -209,6 +211,7 @@ export function AboutPage() {
   );
 }
 
+// Render all 10 VVITU engineering departments with HOD names, chapters, flagship fests, and branch links.
 export function DepartmentsPage() {
   const { data: departments = [] } = useQuery({ queryKey: ["departments"], queryFn: () => api.listDepartments() });
 
@@ -255,6 +258,7 @@ export function DepartmentsPage() {
   );
 }
 
+// Render searchable directory of all 21 SAC councils and 9 technical student chapters.
 export function ChaptersPage() {
   const { data } = useQuery({ queryKey: ["public-overview"], queryFn: api.publicOverview });
   const [search, setSearch] = useState("");
@@ -410,6 +414,7 @@ export function ChaptersPage() {
   );
 }
 
+// Render accredited milestones, past event winners, and department festival highlight cards.
 export function ArchivePage() {
   const { data: overview } = useQuery({ queryKey: ["public-overview"], queryFn: api.publicOverview });
   const { data: pastEvents } = useQuery({
@@ -507,11 +512,13 @@ export function ArchivePage() {
   );
 }
 
+// Render campus office contact details and inquiry submission form.
 export function ContactPage() {
   const [form, setForm] = useState({ name: "", email: "", message: "" });
   const [sent, setSent] = useState("");
   const [err, setErr] = useState("");
 
+  // Submit a campus inquiry message to /api/contact and clear form inputs.
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");

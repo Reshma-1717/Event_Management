@@ -5,6 +5,7 @@ import { CheckCircle, Shield, UserCheck, XCircle } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
 
+// Render Faculty & Department Coordinator dashboard to review pending proposals and assign student organizers.
 export function FacultyDashboardPage() {
   const qc = useQueryClient();
   const { data: approvals } = useQuery({ queryKey: ["approvals"], queryFn: api.listApprovals });
@@ -18,6 +19,7 @@ export function FacultyDashboardPage() {
   const [assignDesig, setAssignDesig] = useState("Student Coordinator");
   const [msg, setMsg] = useState("");
 
+  // Approve or reject a pending event proposal with faculty remarks.
   const decide = async (eventId: number, decision: "approved" | "rejected") => {
     await api.decideApproval(eventId, {
       decision,
@@ -29,6 +31,7 @@ export function FacultyDashboardPage() {
     qc.invalidateQueries({ queryKey: ["admin-overview"] });
   };
 
+  // Assign a student organizer and designation to the selected campus event.
   const handleAssign = async (e: React.FormEvent) => {
     e.preventDefault();
     await api.assignOrganizer({ event_id: assignEventId, user_id: assignUserId, designation: assignDesig });
@@ -106,6 +109,7 @@ export function FacultyDashboardPage() {
   );
 }
 
+// Render College & Super Admin control center with department analytics, users, departments, approvals, audit logs, and settings.
 export function AdminDashboardPage() {
   const { user } = useAuth();
   const qc = useQueryClient();
@@ -127,6 +131,7 @@ export function AdminDashboardPage() {
 
   const m = overview?.metrics || {};
 
+  // Update a user's assigned RBAC role in the administration panel.
   const handleRoleChange = async (userId: number, role: string) => {
     setErr("");
     setMsg("");
@@ -140,6 +145,7 @@ export function AdminDashboardPage() {
     }
   };
 
+  // Create a new VVITU academic department from the admin console.
   const handleCreateDept = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
@@ -153,6 +159,7 @@ export function AdminDashboardPage() {
     }
   };
 
+  // Save updated Super Admin platform configuration settings.
   const saveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
